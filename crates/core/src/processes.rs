@@ -243,12 +243,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("liberty-hot-{}", std::process::id()));
         fs::create_dir_all(dir.join("public")).unwrap();
         assert!(!stale_hot(&dir), "no file");
-        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", server.local_addr().unwrap());
-        fs::write(dir.join("public/hot"), &url).unwrap();
-        assert!(!stale_hot(&dir), "{url}");
-        drop(server);
-        assert!(stale_hot(&dir), "{url}");
+        // [::1] is what a stock Vite writes.
+        for host in ["127.0.0.1:0", "[::1]:0"] {
+            let server = std::net::TcpListener::bind(host).unwrap();
+            let url = format!("http://{}", server.local_addr().unwrap());
+            fs::write(dir.join("public/hot"), &url).unwrap();
+            assert!(!stale_hot(&dir), "{url}");
+            drop(server);
+            assert!(stale_hot(&dir), "{url}");
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 
