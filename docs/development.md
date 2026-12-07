@@ -40,3 +40,9 @@ Set `LIBERTY_ROOT` to run the app against a folder other than the one it is in.
 The images in `docs/images` come from a copy running in `C:\Liberty` with made-up data
 (sites `shop` and `blog`), captured at 1240 x 800 and 1.5x scale. The "update hosts file"
 card was hidden for the dashboard shots.
+
+## Release notices
+
+    python scripts/third_party_notices.py THIRD-PARTY-NOTICES.txt
+
+Ship that file in the release zip, with `LICENSE`, `NOTICE.md` and the font license.
