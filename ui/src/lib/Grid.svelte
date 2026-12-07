@@ -17,7 +17,9 @@
   const first = $derived(Math.max(0, Math.floor(scrollTop / HEIGHT) - 10));
   const visible = $derived(rows.slice(first, first + Math.ceil(view / HEIGHT) + 20));
 
-  let editing = $state<{ row: number; column: number; text: string } | null>(null);
+  let editing = $state<{ row: number; column: number } | null>(null);
+  // Kept apart from `editing`: the text box is still read while it is being removed.
+  let draft = $state('');
   let full = $state<string | null>(null);
 
   const value = (r: number, c: number): Cell => (`${r}:${c}` in edited ? edited[`${r}:${c}`] : rows[r][c]);
@@ -27,12 +29,14 @@
       full = value(r, c);
       return;
     }
-    editing = { row: r, column: c, text: value(r, c) ?? '' };
+    draft = value(r, c) ?? '';
+    editing = { row: r, column: c };
   }
 
   function commit() {
     if (!editing) return;
-    const { row, column, text } = editing;
+    const { row, column } = editing;
+    const text = draft;
     const before = value(row, column);
     editing = null;
     // Opening a NULL cell and leaving it alone must not turn it into empty text.
@@ -73,7 +77,7 @@
                 tabindex="0" onkeydown={(e) => { if (e.key === 'Enter' && !editing) { e.preventDefault(); start(r, c); } }}>
               {#if editing && editing.row === r && editing.column === c}
                 <div class="editor">
-                  <textarea use:focus bind:value={editing.text} rows={editing.text.includes('\n') ? 5 : 1} aria-label={columns[c]}
+                  <textarea use:focus bind:value={draft} rows={draft.includes('\n') ? 5 : 1} aria-label={columns[c]}
                     onblur={commit}
                     onkeydown={(e) => {
                       e.stopPropagation();

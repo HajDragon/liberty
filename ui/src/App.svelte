@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { getCurrentWindow } from '@tauri-apps/api/window';
   import { native, onProgress } from './lib/api';
   import { app, dismiss, go, refresh } from './lib/state.svelte';
   import { downloads } from './lib/downloads.svelte';
@@ -31,9 +32,15 @@
   const dark = matchMedia('(prefers-color-scheme: dark)');
   let systemDark = $state(dark.matches);
 
+  // Derived, so the 2.5 s refresh only touches the window when the choice changes.
+  const choice = $derived(app.overview?.theme ?? 'system');
+
   $effect(() => {
-    const choice = app.overview?.theme ?? 'system';
     document.documentElement.dataset.theme = choice === 'system' ? (systemDark ? 'dark' : 'light') : choice;
+  });
+  // The see-through window backdrop must match the app, not follow Windows on its own.
+  $effect(() => {
+    if (native) getCurrentWindow().setTheme(choice === 'system' ? null : (choice as 'light' | 'dark'));
   });
 
   $effect(() => {
