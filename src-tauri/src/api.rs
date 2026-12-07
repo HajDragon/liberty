@@ -35,7 +35,13 @@ impl App {
         if engine == "sqlite" {
             let file = self.stack.project_sqlite(database)?;
             let database = file.to_string_lossy().into_owned();
-            return Ok(Target { engine: engine.into(), port: 0, user: String::new(), password: String::new(), database });
+            return Ok(Target {
+                engine: engine.into(),
+                port: 0,
+                user: String::new(),
+                password: String::new(),
+                database,
+            });
         }
         if !["mysql", "mariadb", "postgres"].contains(&engine) {
             bail!("unknown database engine");
@@ -127,7 +133,19 @@ impl App {
                     })
                     .collect();
                 // Versions the user dropped into bin/ by hand.
-                for service in ["nginx", "php", "mysql", "mariadb", "postgres", "mailpit", "redis", "meilisearch", "rustfs", "composer", "node"] {
+                for service in [
+                    "nginx",
+                    "php",
+                    "mysql",
+                    "mariadb",
+                    "postgres",
+                    "mailpit",
+                    "redis",
+                    "meilisearch",
+                    "rustfs",
+                    "composer",
+                    "node",
+                ] {
                     for version in catalog::installed(&stack.root, service) {
                         if !rows.iter().any(|r| r["service"] == service && r["version"] == version.as_str()) {
                             rows.push(json!({ "service": service, "version": version, "size_mb": 0,
@@ -135,11 +153,8 @@ impl App {
                         }
                     }
                 }
-                let pinned: BTreeMap<String, String> = stack
-                    .service_ids()
-                    .into_iter()
-                    .filter_map(|id| stack.version(&id).map(|v| (id, v)))
-                    .collect();
+                let pinned: BTreeMap<String, String> =
+                    stack.service_ids().into_iter().filter_map(|id| stack.version(&id).map(|v| (id, v))).collect();
                 json!({ "packages": rows, "active": pinned })
             }
             "install" => {
@@ -303,7 +318,9 @@ impl App {
                 Value::Null
             }
             "queue" => json!(stack.queue(&name()?)?),
-            "queue_action" => json!(stack.queue_action(&name()?, &id()?, &arg::<Option<String>>(a, "job")?.unwrap_or_default())?),
+            "queue_action" => {
+                json!(stack.queue_action(&name()?, &id()?, &arg::<Option<String>>(a, "job")?.unwrap_or_default())?)
+            }
             "mail_status" => json!(stack.mail_status(&name()?)?),
             "agents" => json!(stack.agents(&name()?, &self.cli())?),
             "connect_agents" => json!(stack.connect_agents(&name()?, arg(a, "boost")?, &self.cli())?),
@@ -318,7 +335,9 @@ impl App {
             "app_stop" => json!(stack.app_stop(&name()?, &id()?)?),
             "app_log" => json!(stack.app_log(&name()?, &id()?)?),
             "sync_hosts" => json!(stack.sync_hosts(&self.helper)?),
-            "ca_status" => json!({ "trusted": certs::is_trusted(&stack.root), "path": certs::ca_cert_path(&stack.root) }),
+            "ca_status" => {
+                json!({ "trusted": certs::is_trusted(&stack.root), "path": certs::ca_cert_path(&stack.root) })
+            }
             "trust_ca" => json!(stack.trust_ca()?),
             "untrust_ca" => json!(certs::untrust(&stack.root)?),
             "open" => {
@@ -486,7 +505,9 @@ impl App {
                 }
                 json!(stack.restore_across(&to, &database, &file)?)
             }
-            "set_admin_password" => self.set_admin_password(&arg::<String>(a, "engine")?, &arg::<String>(a, "password")?)?,
+            "set_admin_password" => {
+                self.set_admin_password(&arg::<String>(a, "engine")?, &arg::<String>(a, "password")?)?
+            }
             "remember_password" => {
                 // The server already has this password (for example after moving PCs).
                 let (engine, password): (String, String) = (arg(a, "engine")?, arg(a, "password")?);
@@ -527,11 +548,7 @@ impl App {
             ("postgres", vec![String::new()])
         } else {
             let rows = conn.users()?.rows;
-            let hosts = rows
-                .iter()
-                .filter(|r| r[0].as_deref() == Some("root"))
-                .filter_map(|r| r[1].clone())
-                .collect();
+            let hosts = rows.iter().filter(|r| r[0].as_deref() == Some("root")).filter_map(|r| r[1].clone()).collect();
             ("root", hosts)
         };
         for host in hosts {

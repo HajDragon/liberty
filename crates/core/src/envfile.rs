@@ -97,11 +97,7 @@ fn encode(value: &str) -> String {
 }
 
 pub fn get(text: &str, key: &str) -> Option<String> {
-    entries(text)
-        .iter()
-        .rev()
-        .find(|e| !e.commented && e.key == key)
-        .map(|e| decode(&text[e.start..e.end]))
+    entries(text).iter().rev().find(|e| !e.commented && e.key == key).map(|e| decode(&text[e.start..e.end]))
 }
 
 pub fn keys(text: &str) -> Vec<String> {

@@ -156,7 +156,13 @@ pub fn plan(env: &str, p: &Provides) -> Vec<Change> {
     let mut want = |key: &str, to: Option<String>, selected: bool| {
         let from = get(key);
         if from != to {
-            out.push(Change { key: key.into(), from, to, secret: key.ends_with("PASSWORD") || key.contains("SECRET") || key == "MEILISEARCH_KEY", selected });
+            out.push(Change {
+                key: key.into(),
+                from,
+                to,
+                secret: key.ends_with("PASSWORD") || key.contains("SECRET") || key == "MEILISEARCH_KEY",
+                selected,
+            });
         }
     };
 
@@ -232,7 +238,8 @@ pub fn plan(env: &str, p: &Provides) -> Vec<Change> {
         let ours = local(&value("REDIS_HOST"));
         want("REDIS_HOST", Some("127.0.0.1".into()), ours);
         want("REDIS_PORT", Some(port.to_string()), ours);
-        let cache = if get("CACHE_STORE").is_none() && get("CACHE_DRIVER").is_some() { "CACHE_DRIVER" } else { "CACHE_STORE" };
+        let cache =
+            if get("CACHE_STORE").is_none() && get("CACHE_DRIVER").is_some() { "CACHE_DRIVER" } else { "CACHE_STORE" };
         for key in [cache, "SESSION_DRIVER", "QUEUE_CONNECTION"] {
             want(key, Some("redis".into()), false);
         }
@@ -350,7 +357,10 @@ impl Stack {
     /// Download Composer if there is none yet.
     pub(crate) fn install_composer(&self) -> Result<()> {
         if self.composer().is_none() {
-            let package = catalog::packages().into_iter().find(|p| p.service == "composer").context("Composer is not in the download list")?;
+            let package = catalog::packages()
+                .into_iter()
+                .find(|p| p.service == "composer")
+                .context("Composer is not in the download list")?;
             catalog::install(&self.root, &package, &|_, _| {})?;
         }
         Ok(())
@@ -429,7 +439,9 @@ impl Stack {
             "mariadb" => Some("mariadb"),
             "mysql" => {
                 let port = envfile::get(env, "DB_PORT");
-                let wants_mariadb = s.mariadb.enabled && port == Some(s.port("mariadb").to_string()) && port != Some(s.port("mysql").to_string());
+                let wants_mariadb = s.mariadb.enabled
+                    && port == Some(s.port("mariadb").to_string())
+                    && port != Some(s.port("mysql").to_string());
                 Some(if wants_mariadb || (!installed("mysql") && installed("mariadb")) { "mariadb" } else { "mysql" })
             }
             _ => None,
@@ -491,7 +503,9 @@ impl Stack {
         }
         let target = switch.map(str::to_string).unwrap_or_else(|| driver(&env));
         let database = match self.engine(&target, &env) {
-            Some(engine) if self.version(engine).is_some() => Some((self.settings().port(engine), self.password(engine)?)),
+            Some(engine) if self.version(engine).is_some() => {
+                Some((self.settings().port(engine), self.password(engine)?))
+            }
             Some(engine) if switch.is_some() => bail!("{engine} is not installed (Packages screen)"),
             _ => None,
         };
@@ -512,7 +526,13 @@ impl Stack {
                     .then(|| anyhow::Ok((self.local_url("meilisearch"), self.meilisearch_key()?)))
                     .transpose()?,
                 s3: (self.has_service("rustfs") && uses_s3(&site.dir, &env))
-                    .then(|| anyhow::Ok(S3 { endpoint: self.local_url("rustfs"), secret: self.s3_secret()?, bucket: bucket_name(&site.name) }))
+                    .then(|| {
+                        anyhow::Ok(S3 {
+                            endpoint: self.local_url("rustfs"),
+                            secret: self.s3_secret()?,
+                            bucket: bucket_name(&site.name),
+                        })
+                    })
                     .transpose()?,
             },
         ))
@@ -522,7 +542,8 @@ impl Stack {
         // The same values every time for this install, so the preview matches what is written.
         let derive = |label: &str| self.derived(&format!("{}{label}", site.name));
         // Each Reverb project gets its own port unless .env already names one.
-        let others: Vec<String> = self.sites().into_iter().filter(|s| requires(&s.dir, "laravel/reverb")).map(|s| s.name).collect();
+        let others: Vec<String> =
+            self.sites().into_iter().filter(|s| requires(&s.dir, "laravel/reverb")).map(|s| s.name).collect();
         let position = others.iter().position(|n| *n == site.name).unwrap_or(0) as u16;
         let port = envfile::get(env, "REVERB_SERVER_PORT").and_then(|p| p.parse().ok()).unwrap_or(8080 + position);
         let s = self.settings();
@@ -611,7 +632,9 @@ impl Stack {
         if driver(&env) != "sqlite" || envfile::get(&env, "DB_URL").is_some_and(|u| !u.is_empty()) {
             bail!("this project does not use a SQLite file");
         }
-        let file = Self::sqlite_file(&dir, &env).canonicalize().context("the SQLite file does not exist yet: run the migrations")?;
+        let file = Self::sqlite_file(&dir, &env)
+            .canonicalize()
+            .context("the SQLite file does not exist yet: run the migrations")?;
         // Compared after resolving, so "../" cannot lead out of the project.
         if !file.starts_with(dir.canonicalize()?) {
             bail!("the SQLite file is outside the project");
@@ -636,12 +659,21 @@ impl Stack {
                     return Ok(("sqlite".into(), site.name.clone(), file));
                 }
                 let engine = self.own_database(&env).context("it uses a server that is not Liberty's")?;
-                let database = envfile::get(&env, "DB_DATABASE").filter(|d| !d.is_empty()).context("DB_DATABASE is empty")?;
+                let database =
+                    envfile::get(&env, "DB_DATABASE").filter(|d| !d.is_empty()).context("DB_DATABASE is empty")?;
                 Ok((engine.to_string(), database.clone(), database))
             })();
             match found {
-                Ok((engine, database, label)) => ProjectDatabase { project: site.name, engine, database, label, note: None },
-                Err(e) => ProjectDatabase { project: site.name, engine: String::new(), database: String::new(), label: String::new(), note: Some(e.to_string()) },
+                Ok((engine, database, label)) => {
+                    ProjectDatabase { project: site.name, engine, database, label, note: None }
+                }
+                Err(e) => ProjectDatabase {
+                    project: site.name,
+                    engine: String::new(),
+                    database: String::new(),
+                    label: String::new(),
+                    note: Some(e.to_string()),
+                },
             }
         };
         self.sites().into_iter().filter(|s| s.laravel).map(one).collect()
@@ -655,7 +687,13 @@ impl Stack {
         let vendor = dir.join("vendor/autoload.php").exists();
         let mut out: Vec<Check> = Vec::new();
         let mut add = |id, ok: bool, title: &str, detail: String, fix: Option<&str>| {
-            out.push(Check { id, ok, title: title.into(), detail, fix: (!ok).then(|| fix.map(str::to_string)).flatten() });
+            out.push(Check {
+                id,
+                ok,
+                title: title.into(),
+                detail,
+                fix: (!ok).then(|| fix.map(str::to_string)).flatten(),
+            });
         };
 
         let composer = json(&dir.join("composer.json"));
@@ -663,34 +701,72 @@ impl Stack {
         match minimum_php(composer["require"]["php"].as_str().unwrap_or_default()) {
             _ if series.is_empty() => add("php", false, "PHP", "No PHP is installed (Packages screen).".into(), None),
             Some(min) if catalog::version_key(&series) < catalog::version_key(&min) => match self.better_php(&min) {
-                Some(better) => add("php", false, "PHP version", format!("Needs PHP {min} or newer; this site runs {series}."), Some(&format!("Use PHP {better}"))),
-                None => add("php", false, "PHP version", format!("Needs PHP {min} or newer. Install it on the Packages screen."), None),
+                Some(better) => add(
+                    "php",
+                    false,
+                    "PHP version",
+                    format!("Needs PHP {min} or newer; this site runs {series}."),
+                    Some(&format!("Use PHP {better}")),
+                ),
+                None => add(
+                    "php",
+                    false,
+                    "PHP version",
+                    format!("Needs PHP {min} or newer. Install it on the Packages screen."),
+                    None,
+                ),
             },
             _ => add("php", true, "PHP version", format!("PHP {series}"), None),
         }
 
         let missing = self.missing_extensions(&site, &env);
-        let detail = if missing.is_empty() { "All needed ones are on.".into() } else { format!("Off: {}", missing.join(", ")) };
+        let detail =
+            if missing.is_empty() { "All needed ones are on.".into() } else { format!("Off: {}", missing.join(", ")) };
         add("extensions", missing.is_empty(), "PHP extensions", detail, Some("Turn on"));
 
         if self.composer().is_none() {
             add("composer", false, "Composer", "Not installed yet.".into(), Some("Install"));
         }
-        add("install", vendor, "PHP packages", if vendor { "Installed." } else { "vendor/ is missing." }.into(), Some("composer install"));
-        add("env", file.is_some(), ".env file", if file.is_some() { "Present." } else { "Missing." }.into(), dir.join(".env.example").exists().then_some("Create from example"));
+        add(
+            "install",
+            vendor,
+            "PHP packages",
+            if vendor { "Installed." } else { "vendor/ is missing." }.into(),
+            Some("composer install"),
+        );
+        add(
+            "env",
+            file.is_some(),
+            ".env file",
+            if file.is_some() { "Present." } else { "Missing." }.into(),
+            dir.join(".env.example").exists().then_some("Create from example"),
+        );
 
         if let Some(env) = &file {
             let production = envfile::get(env, "APP_ENV").as_deref() == Some("production");
             if production {
-                add("production", false, "Production settings", "APP_ENV is production, so Liberty will not change .env or the database.".into(), None);
+                add(
+                    "production",
+                    false,
+                    "Production settings",
+                    "APP_ENV is production, so Liberty will not change .env or the database.".into(),
+                    None,
+                );
             }
             let key = envfile::get(env, "APP_KEY").is_some_and(|k| !k.is_empty());
-            add("key", key, "Application key", if key { "Set." } else { "APP_KEY is empty." }.into(), (vendor && !production).then_some("Generate"));
+            add(
+                "key",
+                key,
+                "Application key",
+                if key { "Set." } else { "APP_KEY is empty." }.into(),
+                (vendor && !production).then_some("Generate"),
+            );
 
             if driver(env) == "sqlite" {
                 let path = Self::sqlite_file(dir, env);
                 let ok = path.exists();
-                let detail = if ok { format!("SQLite: {}", path.display()) } else { "The SQLite file does not exist.".into() };
+                let detail =
+                    if ok { format!("SQLite: {}", path.display()) } else { "The SQLite file does not exist.".into() };
                 add("database", ok, "Database", detail, (!production && path.starts_with(dir)).then_some("Create"));
             } else if let Some(engine) = self.own_database(env) {
                 let database = envfile::get(env, "DB_DATABASE").unwrap_or_default();
@@ -701,33 +777,52 @@ impl Stack {
                 } else {
                     match self.database_exists(engine, &database) {
                         Ok(true) => add("database", true, "Database", format!("{database} on {engine}"), None),
-                        Ok(false) => add("database", false, "Database", format!("{database} does not exist on {engine}."), (!production).then_some("Create")),
+                        Ok(false) => add(
+                            "database",
+                            false,
+                            "Database",
+                            format!("{database} does not exist on {engine}."),
+                            (!production).then_some("Create"),
+                        ),
                         Err(e) => add("database", false, "Database", format!("Cannot ask {engine}: {e}"), None),
                     }
                 }
             }
 
             if !production {
-                let drift: Vec<String> = self.env_plan(name, None)?.into_iter().filter(|c| c.selected).map(|c| c.key).collect();
-                let detail = if drift.is_empty() { "Matches Liberty.".into() } else { format!("Different: {}", drift.join(", ")) };
+                let drift: Vec<String> =
+                    self.env_plan(name, None)?.into_iter().filter(|c| c.selected).map(|c| c.key).collect();
+                let detail = if drift.is_empty() {
+                    "Matches Liberty.".into()
+                } else {
+                    format!("Different: {}", drift.join(", "))
+                };
                 add("sync", drift.is_empty(), ".env settings", detail, Some("Review"));
             }
 
             let running = |id: &str| self.services.state(id).0 == State::Running;
             if uses_redis(env) && local(&envfile::get(env, "REDIS_HOST").unwrap_or_default()) {
-                let phpredis = envfile::get(env, "REDIS_CLIENT").is_some_and(|c| c == "predis") || self.has_phpredis(&series);
+                let phpredis =
+                    envfile::get(env, "REDIS_CLIENT").is_some_and(|c| c == "predis") || self.has_phpredis(&series);
                 let detail = match (running("redis"), phpredis) {
                     (true, true) => "Running.".to_string(),
                     (false, _) => "This project uses Redis, and it is not running.".into(),
                     (true, false) => format!("PHP {series} has no Redis extension switched on."),
                 };
                 // Nothing to press when there is no extension build for this PHP.
-                let fixable = phpredis || self.extensions(&series).is_ok_and(|list| list.iter().any(|e| e.name == "redis"));
+                let fixable =
+                    phpredis || self.extensions(&series).is_ok_and(|list| list.iter().any(|e| e.name == "redis"));
                 add("redis", running("redis") && phpredis, "Redis", detail, fixable.then_some("Set up"));
             }
             if uses_meilisearch(env) && local_url(&envfile::get(env, "MEILISEARCH_HOST").unwrap_or_default()) {
                 let up = running("meilisearch");
-                add("meilisearch", up, "Meilisearch", if up { "Running." } else { "This project searches with it, and it is not running." }.into(), Some("Set up"));
+                add(
+                    "meilisearch",
+                    up,
+                    "Meilisearch",
+                    if up { "Running." } else { "This project searches with it, and it is not running." }.into(),
+                    Some("Set up"),
+                );
             }
             if uses_s3(dir, env) && envfile::get(env, "AWS_ENDPOINT") == Some(self.local_url("rustfs")) {
                 if !running("rustfs") {
@@ -735,7 +830,13 @@ impl Stack {
                 } else if vendor {
                     match self.bucket(&site, env, false) {
                         Ok(true) => add("bucket", true, "File storage", "The bucket exists.".into(), None),
-                        Ok(false) => add("bucket", false, "File storage", "The bucket does not exist yet.".into(), (!production).then_some("Create bucket")),
+                        Ok(false) => add(
+                            "bucket",
+                            false,
+                            "File storage",
+                            "The bucket does not exist yet.".into(),
+                            (!production).then_some("Create bucket"),
+                        ),
                         Err(e) => add("bucket", false, "File storage", tail(&format!("{e:#}"), 3), None),
                     }
                 }
@@ -753,7 +854,13 @@ impl Stack {
             add("link", false, "Storage link", "public/storage is missing.".into(), vendor.then_some("Link"));
         }
         if dir.join("bootstrap/cache/config.php").exists() {
-            add("config_clear", false, "Cached config", "Changes to .env have no effect while the config is cached.".into(), vendor.then_some("Clear"));
+            add(
+                "config_clear",
+                false,
+                "Cached config",
+                "Changes to .env have no effect while the config is cached.".into(),
+                vendor.then_some("Clear"),
+            );
         }
         if dir.join("package.json").exists() {
             let installed = dir.join("node_modules").is_dir();
@@ -763,8 +870,15 @@ impl Stack {
             let detail = if installed { "Installed." } else { "node_modules/ is missing." };
             add("npm", installed, "JavaScript packages", detail.into(), self.node().is_some().then_some("npm install"));
             if stale_hot(dir) {
-                add("hot", false, "Leftover dev server file", "public/hot points at a Vite server that is not running.".into(), Some("Remove"));
-            } else if installed && !dir.join("public/build/manifest.json").exists() && !dir.join("public/hot").exists() {
+                add(
+                    "hot",
+                    false,
+                    "Leftover dev server file",
+                    "public/hot points at a Vite server that is not running.".into(),
+                    Some("Remove"),
+                );
+            } else if installed && !dir.join("public/build/manifest.json").exists() && !dir.join("public/hot").exists()
+            {
                 add("assets", false, "Front-end assets", "Not built, and Vite is not running.".into(), Some("Build"));
             }
         }
@@ -781,7 +895,13 @@ impl Stack {
         add("web", up, "Web server", if up { "Running." } else { "Nginx or PHP is stopped." }.into(), Some("Start"));
         let host = format!("{}.test", site.name);
         let listed = hosts::current(&fs::read_to_string(hosts::system_path()).unwrap_or_default()).contains(&host);
-        add("hosts", listed, "Address", if !listed { format!("{host} is not in the hosts file.") } else { host }, Some("Update hosts file"));
+        add(
+            "hosts",
+            listed,
+            "Address",
+            if !listed { format!("{host} is not in the hosts file.") } else { host },
+            Some("Update hosts file"),
+        );
         if site.https {
             let trusted = certs::is_trusted(&self.root);
             add("trust", trusted, "Certificate", if trusted { "Trusted by Windows. If Firefox or Zen still warns, import certs\\liberty-ca.crt in its certificate settings; accepting the warning is not enough." } else { "The browser will warn until you trust it." }.into(), Some("Trust it"));
@@ -808,7 +928,8 @@ impl Stack {
         match id {
             "php" => {
                 let composer = json(&dir.join("composer.json"));
-                let min = minimum_php(composer["require"]["php"].as_str().unwrap_or_default()).context("no PHP requirement")?;
+                let min = minimum_php(composer["require"]["php"].as_str().unwrap_or_default())
+                    .context("no PHP requirement")?;
                 let better = self.better_php(&min).context("no installed PHP is new enough")?;
                 let mut options = self.settings().sites.get(name).cloned().unwrap_or_default();
                 options.php = better;
@@ -863,7 +984,10 @@ impl Stack {
                 }
             }
             "node" => {
-                let package = catalog::packages().into_iter().find(|p| p.service == "node").context("Node is not in the download list")?;
+                let package = catalog::packages()
+                    .into_iter()
+                    .find(|p| p.service == "node")
+                    .context("Node is not in the download list")?;
                 catalog::install(&self.root, &package, &|_, _| {})?;
             }
             "npm" => self.npm(&site, &["install", "--no-audit", "--no-fund"])?,
@@ -925,7 +1049,15 @@ mod tests {
     fn switching_a_fresh_app_from_sqlite_to_mysql_and_back() {
         let fresh = "APP_KEY=base64:x\nAPP_URL=http://localhost\nDB_CONNECTION=sqlite\n# DB_HOST=127.0.0.1\n# DB_DATABASE=laravel\nMAIL_MAILER=log\n";
         let mysql = apply(fresh, &plan(fresh, &provides(Some("mysql"))));
-        for (key, value) in [("DB_CONNECTION", "mysql"), ("DB_HOST", "127.0.0.1"), ("DB_DATABASE", "shop"), ("DB_USERNAME", "root"), ("MAIL_PORT", "1025"), ("MAIL_USERNAME", "shop"), ("APP_KEY", "base64:x")] {
+        for (key, value) in [
+            ("DB_CONNECTION", "mysql"),
+            ("DB_HOST", "127.0.0.1"),
+            ("DB_DATABASE", "shop"),
+            ("DB_USERNAME", "root"),
+            ("MAIL_PORT", "1025"),
+            ("MAIL_USERNAME", "shop"),
+            ("APP_KEY", "base64:x"),
+        ] {
             assert_eq!(envfile::get(&mysql, key).unwrap(), value, "{key}");
         }
         assert!(plan(&mysql, &provides(None)).is_empty(), "{:?}", plan(&mysql, &provides(None)));
@@ -960,16 +1092,23 @@ mod tests {
         assert_eq!(envfile::get(&after, "REDIS_PORT").unwrap(), "6380", "ready before a driver is moved");
         assert_eq!(envfile::get(&after, "AWS_BUCKET").unwrap(), "shop");
         assert_eq!(envfile::get(&after, "SCOUT_DRIVER").unwrap(), "meilisearch");
-        let used = apply("CACHE_STORE=redis\nREDIS_PORT=6379\n", &plan("CACHE_STORE=redis\nREDIS_PORT=6379\n", &all(None)));
+        let used =
+            apply("CACHE_STORE=redis\nREDIS_PORT=6379\n", &plan("CACHE_STORE=redis\nREDIS_PORT=6379\n", &all(None)));
         assert_eq!(envfile::get(&used, "REDIS_PORT").unwrap(), "6380");
 
         let cloud = "AWS_ACCESS_KEY_ID=AKIA\nAWS_SECRET_ACCESS_KEY=real\nSCOUT_DRIVER=algolia\nREDIS_HOST=cache.example.com\nCACHE_STORE=redis\n";
         let changes = plan(cloud, &all(None));
         assert!(changes.iter().filter(|c| c.key != "APP_URL").all(|c| !c.selected), "{changes:?}");
         assert!(changes.iter().filter(|c| c.key.contains("SECRET") || c.key == "MEILISEARCH_KEY").all(|c| c.secret));
-        let algolia = plan("ALGOLIA_APP_ID=abc
-", &all(None));
-        assert!(algolia.iter().filter(|c| c.key.starts_with("SCOUT") || c.key.starts_with("MEILI")).all(|c| !c.selected));
+        let algolia = plan(
+            "ALGOLIA_APP_ID=abc
+",
+            &all(None),
+        );
+        assert!(algolia
+            .iter()
+            .filter(|c| c.key.starts_with("SCOUT") || c.key.starts_with("MEILI"))
+            .all(|c| !c.selected));
     }
 
     #[test]

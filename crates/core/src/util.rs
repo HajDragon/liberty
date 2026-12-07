@@ -116,9 +116,7 @@ pub fn text(output: &Output) -> String {
 
 /// Run to completion; a non-zero exit is an error carrying the output.
 pub fn run(cmd: &mut Command) -> Result<String> {
-    let out = cmd
-        .output()
-        .with_context(|| format!("could not run {:?}", cmd.get_program()))?;
+    let out = cmd.output().with_context(|| format!("could not run {:?}", cmd.get_program()))?;
     let output = text(&out);
     if !out.status.success() {
         bail!("{}", tail(&output, 30));
@@ -197,14 +195,8 @@ pub fn kill_pid(pid: u32) {
 
 fn dpapi(data: &[u8], encrypt: bool) -> Result<Vec<u8>> {
     use windows_sys::Win32::{Foundation::LocalFree, Security::Cryptography::*};
-    let input = CRYPT_INTEGER_BLOB {
-        cbData: data.len() as u32,
-        pbData: data.as_ptr() as *mut u8,
-    };
-    let mut out = CRYPT_INTEGER_BLOB {
-        cbData: 0,
-        pbData: std::ptr::null_mut(),
-    };
+    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+    let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
     unsafe {
         let ok = if encrypt {
             CryptProtectData(
@@ -253,10 +245,7 @@ pub fn unprotect(stored: &str) -> Result<String> {
 
 /// Seconds since 1970, used to name backups.
 pub fn stamp() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 #[cfg(test)]

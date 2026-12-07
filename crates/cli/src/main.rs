@@ -61,7 +61,10 @@ fn php(stack: &Stack, tool: &str, args: &[String]) -> Result<i32> {
             cmd.arg(site.dir.join("artisan"));
         }
         "composer" => {
-            let version = liberty_core::catalog::installed(&stack.root, "composer").into_iter().next().context("install Composer in Liberty first")?;
+            let version = liberty_core::catalog::installed(&stack.root, "composer")
+                .into_iter()
+                .next()
+                .context("install Composer in Liberty first")?;
             cmd.arg(stack.root.version_dir("composer", &version).join("composer.phar"));
         }
         _ => {}
@@ -71,7 +74,13 @@ fn php(stack: &Stack, tool: &str, args: &[String]) -> Result<i32> {
 
 fn print_status(overview: &Value) {
     for s in overview["services"].as_array().into_iter().flatten().filter(|s| s["installed"] == true) {
-        println!("{:<14} {:<9} port {:<6} {}", s["id"].as_str().unwrap_or_default(), s["state"].as_str().unwrap_or_default(), s["port"], s["version"].as_str().unwrap_or_default());
+        println!(
+            "{:<14} {:<9} port {:<6} {}",
+            s["id"].as_str().unwrap_or_default(),
+            s["state"].as_str().unwrap_or_default(),
+            s["port"],
+            s["version"].as_str().unwrap_or_default()
+        );
     }
     for s in overview["sites"].as_array().into_iter().flatten() {
         println!("{:<20} {}", s["name"].as_str().unwrap_or_default(), mcp::url(overview, s));
@@ -135,7 +144,12 @@ fn main_inner() -> Result<i32> {
                 None => site_at(stack()?.sites(), &std::env::current_dir()?).context("name the project")?.name,
             };
             for c in ask("health", json!({ "name": name }))?.as_array().into_iter().flatten() {
-                println!("{} {:<22} {}", if c["ok"] == true { "ok " } else { " ! " }, c["title"].as_str().unwrap_or_default(), c["detail"].as_str().unwrap_or_default());
+                println!(
+                    "{} {:<22} {}",
+                    if c["ok"] == true { "ok " } else { " ! " },
+                    c["title"].as_str().unwrap_or_default(),
+                    c["detail"].as_str().unwrap_or_default()
+                );
             }
         }
         "mcp" => serve_mcp(&stack()?)?,

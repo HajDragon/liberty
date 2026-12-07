@@ -135,7 +135,10 @@ impl Stack {
             return self.set_background("");
         };
         let bytes = data.strip_prefix(PHOTO).and_then(|b| STANDARD.decode(b).ok()).context("not a WebP picture")?;
-        if bytes.len() > 8 << 20 || bytes.get(..4) != Some(b"RIFF".as_slice()) || bytes.get(8..12) != Some(b"WEBP".as_slice()) {
+        if bytes.len() > 8 << 20
+            || bytes.get(..4) != Some(b"RIFF".as_slice())
+            || bytes.get(8..12) != Some(b"WEBP".as_slice())
+        {
             bail!("not a WebP picture of at most 8 MB");
         }
         write_atomic(&file, bytes)?;
@@ -182,8 +185,7 @@ impl Stack {
     }
 
     fn need_version(&self, s: &Settings, id: &str) -> Result<String> {
-        self.version_with(s, id)
-            .ok_or_else(|| anyhow!("{} is not installed yet", label(id)))
+        self.version_with(s, id).ok_or_else(|| anyhow!("{} is not installed yet", label(id)))
     }
 
     /// Absolute path of a program belonging to the active version.
@@ -202,11 +204,7 @@ impl Stack {
 
     pub fn service_ids(&self) -> Vec<String> {
         let mut ids: Vec<String> = vec!["nginx".into()];
-        ids.extend(
-            self.php_versions()
-                .iter()
-                .map(|v| format!("php:{}", catalog::series("php", v))),
-        );
+        ids.extend(self.php_versions().iter().map(|v| format!("php:{}", catalog::series("php", v))));
         ids.extend(DATABASES.iter().map(|s| s.to_string()));
         ids.extend(["mailpit", "redis", "meilisearch", "rustfs"].map(String::from));
         ids
@@ -335,10 +333,8 @@ impl Stack {
                     port,
                     Cmd::new(dir.join("bin/pg_ctl.exe"), &["start", "-D", &data_arg, "-l", &log_file, "-w"]),
                 ));
-                launch.stop = Some(Cmd::new(
-                    dir.join("bin/pg_ctl.exe"),
-                    &["stop", "-D", &data_arg, "-m", "fast", "-w"],
-                ));
+                launch.stop =
+                    Some(Cmd::new(dir.join("bin/pg_ctl.exe"), &["stop", "-D", &data_arg, "-m", "fast", "-w"]));
                 launch.log = root.logs().join("postgres.log");
                 launch.pid_file = Some(data.join("postmaster.pid"));
                 launch.detached = true;
@@ -352,9 +348,16 @@ impl Stack {
                     Cmd::new(
                         dir.join("mailpit.exe"),
                         &[
-                            "--listen", &format!("127.0.0.1:{port}"), "--smtp", "127.0.0.1:1025", "--database", &database,
+                            "--listen",
+                            &format!("127.0.0.1:{port}"),
+                            "--smtp",
+                            "127.0.0.1:1025",
+                            "--database",
+                            &database,
                             // Any name is accepted and becomes a tag, so each project has its own inbox.
-                            "--smtp-auth-accept-any", "--smtp-auth-allow-insecure", "--tags-username",
+                            "--smtp-auth-accept-any",
+                            "--smtp-auth-allow-insecure",
+                            "--tags-username",
                         ],
                     ),
                 ));
@@ -378,9 +381,17 @@ impl Stack {
                 let mut cmd = Cmd::new(
                     dir.join("meilisearch.exe"),
                     &[
-                        "--http-addr", &format!("127.0.0.1:{port}"), "--env", "development", "--no-analytics",
-                        "--db-path", &slashes(&data.join("db")), "--dump-dir", &slashes(&data.join("dumps")),
-                        "--snapshot-dir", &slashes(&data.join("snapshots")),
+                        "--http-addr",
+                        &format!("127.0.0.1:{port}"),
+                        "--env",
+                        "development",
+                        "--no-analytics",
+                        "--db-path",
+                        &slashes(&data.join("db")),
+                        "--dump-dir",
+                        &slashes(&data.join("dumps")),
+                        "--snapshot-dir",
+                        &slashes(&data.join("snapshots")),
                     ],
                 );
                 // Without a key any web page in your browser could read the indexes.
@@ -488,11 +499,8 @@ impl Stack {
         }
         // Rewritten each time so a moved folder keeps working.
         let main = data.join("postgresql.conf");
-        let mut lines: Vec<String> = fs::read_to_string(&main)?
-            .lines()
-            .filter(|l| !l.ends_with(PG_MARK))
-            .map(str::to_string)
-            .collect();
+        let mut lines: Vec<String> =
+            fs::read_to_string(&main)?.lines().filter(|l| !l.ends_with(PG_MARK)).map(str::to_string).collect();
         lines.push(format!("include = '{}' {PG_MARK}", slashes(conf).replace('\'', "''")));
         write_atomic(&main, lines.join("\n") + "\n")
     }
@@ -579,12 +587,7 @@ impl Stack {
         config::write_nginx(
             &self.root,
             s,
-            &NginxInput {
-                version: &version,
-                sites: &sites,
-                php: &php,
-                default_php: default_php.as_deref(),
-            },
+            &NginxInput { version: &version, sites: &sites, php: &php, default_php: default_php.as_deref() },
             out,
         )
     }
@@ -611,7 +614,11 @@ impl Stack {
                     .env("PHP_INI_SCAN_DIR", custom)
                     .output()?;
                 let said = text(&out);
-                if !out.status.success() || said.contains("Warning:") || said.contains("Fatal error") || said.contains("Parse error") {
+                if !out.status.success()
+                    || said.contains("Warning:")
+                    || said.contains("Fatal error")
+                    || said.contains("Parse error")
+                {
                     bail!("{}", tail(&said, 12));
                 }
                 return Ok(());
@@ -635,7 +642,12 @@ impl Stack {
                     if id == "mysql" {
                         run(command(dir.join("bin/mysqld.exe")).args([&defaults, "--validate-config", "--console"]))?;
                     } else {
-                        run(command(dir.join("bin/mariadbd.exe")).args([&defaults, "--console", "--help", "--verbose"]))?;
+                        run(command(dir.join("bin/mariadbd.exe")).args([
+                            &defaults,
+                            "--console",
+                            "--help",
+                            "--verbose",
+                        ]))?;
                     }
                 }
                 "postgres" => {
@@ -713,10 +725,8 @@ impl Stack {
     pub fn write_custom(&self, id: &str, content: &str) -> Result<()> {
         let _guard = self.changes.lock().unwrap_or_else(|e| e.into_inner());
         config::ensure_custom(&self.root, id)?;
-        let file = config::custom_files(&self.root, id)
-            .into_iter()
-            .next()
-            .context("this service has no custom file")?;
+        let file =
+            config::custom_files(&self.root, id).into_iter().next().context("this service has no custom file")?;
         let old = fs::read_to_string(&file)?;
         write_atomic(&file, content)?;
         let running = self.services.state(id).0 == State::Running;
@@ -731,10 +741,8 @@ impl Stack {
 
     pub fn read_custom(&self, id: &str) -> Result<String> {
         config::ensure_custom(&self.root, id)?;
-        let file = config::custom_files(&self.root, id)
-            .into_iter()
-            .next()
-            .context("this service has no custom file")?;
+        let file =
+            config::custom_files(&self.root, id).into_iter().next().context("this service has no custom file")?;
         Ok(fs::read_to_string(file)?)
     }
 
@@ -901,10 +909,7 @@ fn guard_downgrade(data: &Path, version: &str) -> Result<()> {
         return Ok(());
     };
     if catalog::version_key(version) < catalog::version_key(last.trim()) {
-        bail!(
-            "this data was last used by version {}; {version} is older and could damage it",
-            last.trim()
-        );
+        bail!("this data was last used by version {}; {version} is older and could damage it", last.trim());
     }
     if last.trim() != version {
         write_atomic(&marker, version)?;
@@ -921,7 +926,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("liberty-photo-{}", std::process::id()));
         let stack = Stack::load(dir.clone()).unwrap();
         let picture = format!("{PHOTO}{}", STANDARD.encode(b"RIFF\0\0\0\0WEBPVP8 "));
-        for bad in ["data:image/png;base64,AAAA".to_string(), format!("{PHOTO}!!"), format!("{PHOTO}{}", STANDARD.encode(b"MZ"))] {
+        for bad in [
+            "data:image/png;base64,AAAA".to_string(),
+            format!("{PHOTO}!!"),
+            format!("{PHOTO}{}", STANDARD.encode(b"MZ")),
+        ] {
             assert!(stack.set_photo(Some(&bad)).is_err(), "{bad}");
         }
         assert_eq!((stack.settings().background.as_str(), stack.photo()), ("", None));

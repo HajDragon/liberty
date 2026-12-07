@@ -1,8 +1,15 @@
 //! SQL backup and restore through each server's own tools.
 
-use crate::{util::{command, run, stamp}, Stack};
+use crate::{
+    util::{command, run, stamp},
+    Stack,
+};
 use anyhow::{bail, Context, Result};
-use std::{fs, path::{Path, PathBuf}, process::Command};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 #[derive(serde::Serialize)]
 pub struct Backup {

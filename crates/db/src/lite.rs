@@ -7,7 +7,8 @@ use std::time::Duration;
 
 pub(crate) fn open(file: &str) -> Result<Connection> {
     // No CREATE: a wrong path must fail, not leave an empty database behind.
-    let conn = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_WRITE).with_context(|| format!("cannot open {file}"))?;
+    let conn = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .with_context(|| format!("cannot open {file}"))?;
     // The project may be writing at the same time. The journal mode is left alone: it is stored in the file.
     conn.busy_timeout(Duration::from_secs(5))?;
     // Per connection, and on in Laravel by default, so deletes cascade as they do in the app.
@@ -52,7 +53,13 @@ mod tests {
     use crate::{statements, Action, Change, Conn, Dialect, Filter, Page, Target};
 
     fn target(file: &std::path::Path) -> Target {
-        Target { engine: "sqlite".into(), port: 0, user: String::new(), password: String::new(), database: file.to_string_lossy().into_owned() }
+        Target {
+            engine: "sqlite".into(),
+            port: 0,
+            user: String::new(),
+            password: String::new(),
+            database: file.to_string_lossy().into_owned(),
+        }
     }
 
     fn change(op: &str, key: &[(&str, &str)], values: &[(&str, &str)]) -> Change {
@@ -83,14 +90,39 @@ mod tests {
         assert!(conn.table("", "loose").unwrap().key.is_empty());
         assert!(conn.table("", "nothing").is_err());
         // The underscore is searched for as text, not as "any character".
-        let page = Page { limit: 10, filters: vec![Filter { column: "email".into(), op: "contains".into(), value: "a_b".into() }], ..Page::default() };
+        let page = Page {
+            limit: 10,
+            filters: vec![Filter { column: "email".into(), op: "contains".into(), value: "a_b".into() }],
+            ..Page::default()
+        };
         assert_eq!(conn.rows("", "users", &page).unwrap().rows.len(), 1);
-        assert_eq!(conn.count("", "users", &[Filter { column: "score".into(), op: "gt".into(), value: "5".into() }]).unwrap(), 1);
+        assert_eq!(
+            conn.count("", "users", &[Filter { column: "score".into(), op: "gt".into(), value: "5".into() }]).unwrap(),
+            1
+        );
 
-        conn.apply("", "users", &[change("update", &[("id", "2")], &[("score", "9")]), change("insert", &[], &[("email", "c@x.test")])]).unwrap();
+        conn.apply(
+            "",
+            "users",
+            &[change("update", &[("id", "2")], &[("score", "9")]), change("insert", &[], &[("email", "c@x.test")])],
+        )
+        .unwrap();
         // One change that matches nothing undoes the whole set.
-        assert!(conn.apply("", "users", &[change("update", &[("id", "2")], &[("score", "1")]), change("delete", &[("id", "99")], &[])]).is_err());
-        assert_eq!(conn.query("SELECT score FROM users WHERE id = 2; SELECT COUNT(*) FROM users", 10).unwrap().iter().map(|g| g.rows[0][0].clone().unwrap()).collect::<Vec<_>>(), ["9", "3"]);
+        assert!(conn
+            .apply(
+                "",
+                "users",
+                &[change("update", &[("id", "2")], &[("score", "1")]), change("delete", &[("id", "99")], &[])]
+            )
+            .is_err());
+        assert_eq!(
+            conn.query("SELECT score FROM users WHERE id = 2; SELECT COUNT(*) FROM users", 10)
+                .unwrap()
+                .iter()
+                .map(|g| g.rows[0][0].clone().unwrap())
+                .collect::<Vec<_>>(),
+            ["9", "3"]
+        );
         conn.apply("", "users", &[change("delete", &[("id", "1")], &[])]).unwrap();
         assert_eq!(conn.count("", "posts", &[]).unwrap(), 0, "the post goes with its user");
         assert!(conn.definition("", "users").unwrap().starts_with("CREATE TABLE users"));

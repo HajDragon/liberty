@@ -2,7 +2,10 @@
 
 use crate::sites::valid_name;
 use anyhow::{bail, Context, Result};
-use std::{fs, path::{Path, PathBuf}};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 const BEGIN: &str = "# liberty begin";
 const END: &str = "# liberty end";

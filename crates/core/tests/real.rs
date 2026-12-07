@@ -54,7 +54,11 @@ fn web_stack_serves_a_site_over_https() {
     install(&stack, "php", "8.4.28");
     let site = stack.root.www().join("shop/public");
     fs::create_dir_all(&site).unwrap();
-    fs::write(site.join("index.php"), "<?php echo 'shop on ', PHP_MAJOR_VERSION, '.', PHP_MINOR_VERSION, ' https=', $_SERVER['HTTPS'] ?? 'no';").unwrap();
+    fs::write(
+        site.join("index.php"),
+        "<?php echo 'shop on ', PHP_MAJOR_VERSION, '.', PHP_MINOR_VERSION, ' https=', $_SERVER['HTTPS'] ?? 'no';",
+    )
+    .unwrap();
     fs::write(stack.root.www().join("shop/.env"), "SECRET=1").unwrap();
     stack.save_site("shop", Site::default()).unwrap();
     stack.php_set_default("8.5").unwrap();
@@ -86,17 +90,19 @@ fn web_stack_serves_a_site_over_https() {
         assert_eq!(https("/"), "shop on 8.4 https=on");
 
         // A bad directive is rejected and the site keeps working.
-        let bad = stack.save_site("shop", Site { php: "8.4".into(), extra: "not_a_directive on;".into(), ..Site::default() });
+        let bad =
+            stack.save_site("shop", Site { php: "8.4".into(), extra: "not_a_directive on;".into(), ..Site::default() });
         assert!(bad.is_err());
         assert!(stack.write_custom("nginx", "also_wrong;\n").is_err());
         assert!(!stack.read_custom("nginx").unwrap().contains("also_wrong"));
         assert_eq!(https("/"), "shop on 8.4 https=on");
 
         // A menu change applies to the running server.
-        stack.apply("nginx", |s| {
-            s.nginx.values.insert("client_max_body_size".into(), "7M".into());
-        })
-        .unwrap();
+        stack
+            .apply("nginx", |s| {
+                s.nginx.values.insert("client_max_body_size".into(), "7M".into());
+            })
+            .unwrap();
         assert!(stack.read_generated("nginx").unwrap().contains("client_max_body_size 7M;"));
 
         // Extensions: list, switch, and PHP settings validation.
@@ -144,10 +150,11 @@ fn database_cycle(id: &str, version: &str, client: &str, query: &[&str], table: 
         assert!(sql(&read).contains("4242"));
 
         // A good one restarts it and the data survives.
-        stack.apply(id, |s| {
-            s.server_mut(id).unwrap().values.insert("max_connections".into(), "77".into());
-        })
-        .unwrap_or_else(|e| panic!("{e:#}"));
+        stack
+            .apply(id, |s| {
+                s.server_mut(id).unwrap().values.insert("max_connections".into(), "77".into());
+            })
+            .unwrap_or_else(|e| panic!("{e:#}"));
         assert!(sql(&read).contains("4242"));
 
         // A new app session takes over the running database.
@@ -202,7 +209,14 @@ fn projects_and_mail() {
     stack.start("nginx").unwrap();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let page = |name: &str, path: &str| {
-            curl(&["-k", "-L", "--ssl-revoke-best-effort", "--resolve", &format!("{name}.test:18443:127.0.0.1"), &format!("https://{name}.test:18443{path}")])
+            curl(&[
+                "-k",
+                "-L",
+                "--ssl-revoke-best-effort",
+                "--resolve",
+                &format!("{name}.test:18443:127.0.0.1"),
+                &format!("https://{name}.test:18443{path}"),
+            ])
         };
         assert_eq!(page("t-plain", "/"), "Hello from t-plain.test");
         assert!(page("t-static", "/").contains("t-static.test"));
@@ -212,7 +226,11 @@ fn projects_and_mail() {
         assert!(laravel.contains("Laravel"), "{}", &laravel[..laravel.len().min(2000)]);
 
         // PHP mail() lands in Mailpit.
-        fs::write(stack.root.www().join("t-plain/index.php"), "<?php var_export(mail('to@example.test', 'liberty mail test', 'hi'));").unwrap();
+        fs::write(
+            stack.root.www().join("t-plain/index.php"),
+            "<?php var_export(mail('to@example.test', 'liberty mail test', 'hi'));",
+        )
+        .unwrap();
         assert_eq!(page("t-plain", "/"), "true");
         let inbox = curl(&["http://127.0.0.1:18025/api/v1/messages"]);
         assert!(inbox.contains("liberty mail test"), "{inbox}");
@@ -264,7 +282,17 @@ fn version_switch_keeps_data() {
     let sql = |statement: &str| {
         let port = format!("-P{}", stack.settings().port("mariadb"));
         let exe = stack.tool("mariadb", "bin/mariadb.exe").unwrap();
-        util::run(util::command(exe).args(["--no-defaults", "-h127.0.0.1", &port, "-uroot", "-N", "--protocol=tcp", "-e", statement])).unwrap()
+        util::run(util::command(exe).args([
+            "--no-defaults",
+            "-h127.0.0.1",
+            &port,
+            "-uroot",
+            "-N",
+            "--protocol=tcp",
+            "-e",
+            statement,
+        ]))
+        .unwrap()
     };
     let switch = |version: &str| {
         stack.stop("mariadb", false).unwrap();
@@ -314,7 +342,8 @@ fn laravel_project_is_created_checked_and_moved_to_mysql() {
     assert!(stack.fix("shop-app", "key").is_err(), "an existing key must stay");
 
     let before = read();
-    let keys: Vec<String> = stack.env_plan("shop-app", Some("mysql")).unwrap().into_iter().filter(|c| c.selected).map(|c| c.key).collect();
+    let keys: Vec<String> =
+        stack.env_plan("shop-app", Some("mysql")).unwrap().into_iter().filter(|c| c.selected).map(|c| c.key).collect();
     stack.env_apply("shop-app", Some("mysql"), &keys).unwrap();
     assert_eq!(envfile::get(&read(), "APP_KEY"), envfile::get(&before, "APP_KEY"));
     let backups: Vec<_> = fs::read_dir(stack.root.backups().join("env")).unwrap().flatten().collect();
@@ -363,11 +392,19 @@ fn laravel_processes_run_and_clean_up() {
         stack.create_project(&name, "laravel").unwrap();
         let env = stack.php_env("8.5").unwrap();
         let composer = stack.root.bin().join("composer/2.11.3/composer.phar");
-        util::run(util::command(&env.exe).arg(composer).args(["require", "--no-interaction", "laravel/reverb"]).envs(env.vars).current_dir(&dir)).unwrap();
+        util::run(
+            util::command(&env.exe)
+                .arg(composer)
+                .args(["require", "--no-interaction", "laravel/reverb"])
+                .envs(env.vars)
+                .current_dir(&dir),
+        )
+        .unwrap();
         stack.fix(&name, "npm").unwrap();
     }
     stack.save_site(&name, Site { https: secure, ..Site::default() }).unwrap();
-    let keys: Vec<String> = stack.env_plan(&name, None).unwrap().into_iter().filter(|c| c.selected).map(|c| c.key).collect();
+    let keys: Vec<String> =
+        stack.env_plan(&name, None).unwrap().into_iter().filter(|c| c.selected).map(|c| c.key).collect();
     stack.env_apply(&name, None, &keys).unwrap();
     assert!(stack.env_plan(&name, None).unwrap().is_empty(), "sync must settle");
     let env = fs::read_to_string(dir.join(".env")).unwrap();
@@ -394,7 +431,13 @@ class Proof implements \Illuminate\Contracts\Queue\ShouldQueue {
 ",
         )
         .unwrap();
-        util::run(util::command(&php.exe).args(["artisan", "tinker", "--execute", r"App\Jobs\Proof::dispatch();"]).envs(php.vars).current_dir(&dir)).unwrap();
+        util::run(
+            util::command(&php.exe)
+                .args(["artisan", "tinker", "--execute", r"App\Jobs\Proof::dispatch();"])
+                .envs(php.vars)
+                .current_dir(&dir),
+        )
+        .unwrap();
         wait_for("the queued job", 40, || proof.exists());
 
         stack.app_start(&name, "schedule").unwrap();
@@ -406,9 +449,23 @@ class Proof implements \Illuminate\Contracts\Queue\ShouldQueue {
         let resolve = format!("{host}:{port}:127.0.0.1");
         let url = format!("{scheme}://{host}:{port}/app/{key}?protocol=7");
         let said = curl(&[
-            "--http1.1", "--max-time", "4", "--ssl-revoke-best-effort", "--cacert", &ca, "--resolve", &resolve,
-            "-H", "Connection: Upgrade", "-H", "Upgrade: websocket", "-H", "Sec-WebSocket-Version: 13",
-            "-H", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", &url,
+            "--http1.1",
+            "--max-time",
+            "4",
+            "--ssl-revoke-best-effort",
+            "--cacert",
+            &ca,
+            "--resolve",
+            &resolve,
+            "-H",
+            "Connection: Upgrade",
+            "-H",
+            "Upgrade: websocket",
+            "-H",
+            "Sec-WebSocket-Version: 13",
+            "-H",
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+            &url,
         ]);
         assert!(said.contains("pusher:connection_established"), "{said}");
 
@@ -425,7 +482,11 @@ class Proof implements \Illuminate\Contracts\Queue\ShouldQueue {
         assert!(client.contains(&format!("Access-Control-Allow-Origin: {origin}")), "{client:.400}");
         assert!(client.contains("HMR") || client.contains("hmr"), "{client:.300}");
         let states = stack.app_processes(&name).unwrap();
-        assert!(states.iter().all(|p| p.state == liberty_core::services::State::Running), "{:?}", states.iter().map(|p| (p.kind, p.state, p.message.clone())).collect::<Vec<_>>());
+        assert!(
+            states.iter().all(|p| p.state == liberty_core::services::State::Running),
+            "{:?}",
+            states.iter().map(|p| (p.kind, p.state, p.message.clone())).collect::<Vec<_>>()
+        );
 
         assert!(stack.stop_all().is_empty());
         assert!(!hot.exists(), "public/hot must not outlive Vite");
@@ -464,10 +525,14 @@ fn laravel_daily_tools() {
     // Runs PHP inside the application and returns what it printed.
     let tinker = |code: &str| {
         let php = stack.php_env("8.5").unwrap();
-        util::run(util::command(&php.exe).args(["artisan", "tinker", "--execute", code]).envs(php.vars).current_dir(&dir)).unwrap()
+        util::run(
+            util::command(&php.exe).args(["artisan", "tinker", "--execute", code]).envs(php.vars).current_dir(&dir),
+        )
+        .unwrap()
     };
     let sync = |database: Option<&str>| {
-        let keys: Vec<String> = stack.env_plan(name, database).unwrap().into_iter().filter(|c| c.selected).map(|c| c.key).collect();
+        let keys: Vec<String> =
+            stack.env_plan(name, database).unwrap().into_iter().filter(|c| c.selected).map(|c| c.key).collect();
         stack.env_apply(name, database, &keys).unwrap();
     };
 
@@ -484,7 +549,9 @@ fn laravel_daily_tools() {
         }
         tinker(r#"Mail::html('<h1>Hello</h1>', fn ($m) => $m->to('a@example.com')->subject('From the project'));"#);
         // Another project without a name still delivers, and stays out of this inbox.
-        tinker(r#"config(['mail.mailers.smtp.username' => null]); Mail::raw('x', fn ($m) => $m->to('b@example.com')->subject('Anonymous'));"#);
+        tinker(
+            r#"config(['mail.mailers.smtp.username' => null]); Mail::raw('x', fn ($m) => $m->to('b@example.com')->subject('Anonymous'));"#,
+        );
         wait_for("two messages", 10, || all(None).len() == 2);
         let mine = all(Some(name));
         assert_eq!(mine.len(), 1, "{mine:?}");
@@ -523,7 +590,11 @@ class Broken implements \Illuminate\Contracts\Queue\ShouldQueue {
         .unwrap();
         tinker(r"App\Jobs\Broken::dispatch();");
         let queue = stack.queue(name).unwrap();
-        assert_eq!((queue["waiting"].as_u64(), queue["pending"][0]["name"].as_str()), (Some(1), Some(r"App\Jobs\Broken")), "{queue}");
+        assert_eq!(
+            (queue["waiting"].as_u64(), queue["pending"][0]["name"].as_str()),
+            (Some(1), Some(r"App\Jobs\Broken")),
+            "{queue}"
+        );
         stack.queue_action(name, "once", "").unwrap();
         let queue = stack.queue(name).unwrap();
         assert_eq!((queue["waiting"].as_u64(), queue["failed_total"].as_u64()), (Some(0), Some(1)), "{queue}");
@@ -542,7 +613,14 @@ class Broken implements \Illuminate\Contracts\Queue\ShouldQueue {
         assert!(stack.artisan_commands(name).unwrap().iter().any(|c| c["name"] == "route:list"));
         let routes = run("route:list --json").unwrap();
         assert!(routes.ok && routes.snapshot.is_none() && routes.output.contains("\"uri\""), "{}", routes.output);
-        for refused in ["tinker", "serve", "mig:fresh", "migrate:fresh --env=production", "migrate:fresh --database=mysql", "nothing"] {
+        for refused in [
+            "tinker",
+            "serve",
+            "mig:fresh",
+            "migrate:fresh --env=production",
+            "migrate:fresh --database=mysql",
+            "nothing",
+        ] {
             assert!(run(refused).is_err(), "{refused}");
         }
         let stopped = stack.artisan_run(name, "about", &|| true).unwrap();
@@ -558,8 +636,14 @@ class Broken implements \Illuminate\Contracts\Queue\ShouldQueue {
                 let migrated = stack.db_action(name, "migrate").unwrap();
                 assert!(migrated.ok && migrated.snapshot.is_some(), "{}", migrated.output);
             }
-            tinker(r"DB::table('users')->insert(['name' => 'Kept', 'email' => 'kept@example.com', 'password' => 'x']);");
-            let kept = || tinker(r"echo DB::table('users')->where('name', 'Kept')->count(), ' ', Schema::hasTable('extra') ? 'extra' : 'none';");
+            tinker(
+                r"DB::table('users')->insert(['name' => 'Kept', 'email' => 'kept@example.com', 'password' => 'x']);",
+            );
+            let kept = || {
+                tinker(
+                    r"echo DB::table('users')->where('name', 'Kept')->count(), ' ', Schema::hasTable('extra') ? 'extra' : 'none';",
+                )
+            };
             let saved = stack.snapshot(name, "with data").unwrap();
             assert!(saved.bytes > 0 && !saved.automatic);
             let fresh = stack.db_action(name, "fresh").unwrap();
@@ -569,7 +653,11 @@ class Broken implements \Illuminate\Contracts\Queue\ShouldQueue {
             stack.app_start(name, "queue").unwrap();
             stack.snapshot_restore(name, &saved.id).unwrap();
             assert!(kept().contains("1 none"), "{database}: {}", kept());
-            assert!(stack.app_processes(name).unwrap().iter().any(|p| p.kind == "queue" && p.state == liberty_core::services::State::Running));
+            assert!(stack
+                .app_processes(name)
+                .unwrap()
+                .iter()
+                .any(|p| p.kind == "queue" && p.state == liberty_core::services::State::Running));
             stack.app_stop(name, "queue").unwrap();
             let pretend = stack.db_action(name, "pretend").unwrap();
             assert!(pretend.ok && pretend.snapshot.is_none(), "{}", pretend.output);
@@ -612,16 +700,21 @@ fn laravel_services() {
     stack.create_project(name, "laravel").unwrap();
     let tinker = |code: &str| {
         let php = stack.php_env("8.5").unwrap();
-        util::run(util::command(&php.exe).args(["artisan", "tinker", "--execute", code]).envs(php.vars).current_dir(&dir)).unwrap()
+        util::run(
+            util::command(&php.exe).args(["artisan", "tinker", "--execute", code]).envs(php.vars).current_dir(&dir),
+        )
+        .unwrap()
     };
     // The ticked changes, plus the drivers the user would tick by hand.
     let sync = |extra: &[&str]| {
-        let mut keys: Vec<String> = stack.env_plan(name, None).unwrap().into_iter().filter(|c| c.selected).map(|c| c.key).collect();
+        let mut keys: Vec<String> =
+            stack.env_plan(name, None).unwrap().into_iter().filter(|c| c.selected).map(|c| c.key).collect();
         keys.extend(extra.iter().map(|k| k.to_string()));
         stack.env_apply(name, None, &keys).unwrap();
     };
     let check = |id: &str| stack.health(name).unwrap().into_iter().find(|c| c.id == id);
-    let running = |id: &str| stack.status().iter().any(|s| s.id == id && s.state == liberty_core::services::State::Running);
+    let running =
+        |id: &str| stack.status().iter().any(|s| s.id == id && s.state == liberty_core::services::State::Running);
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         assert!(check("redis").is_none(), "a new project does not use Redis");
@@ -652,7 +745,10 @@ class Nothing implements \Illuminate\Contracts\Queue\ShouldQueue {
         assert_eq!((queue["driver"].as_str(), queue["waiting"].as_u64()), (Some("redis"), Some(1)), "{queue}");
         // A second window finds the Redis that was left running.
         let again = Stack::open(root()).unwrap();
-        assert!(again.status().iter().any(|s| s.id == "redis" && s.state == liberty_core::services::State::Running), "not adopted");
+        assert!(
+            again.status().iter().any(|s| s.id == "redis" && s.state == liberty_core::services::State::Running),
+            "not adopted"
+        );
 
         // ---------- Meilisearch ----------
         stack.service_require(name, "meilisearch").unwrap();
@@ -660,7 +756,9 @@ class Nothing implements \Illuminate\Contracts\Queue\ShouldQueue {
         sync(&[]);
         let c = check("meilisearch").unwrap();
         assert!(c.ok, "{}", c.detail);
-        let version = tinker(r"echo json_encode((new Meilisearch\Client(config('scout.meilisearch.host'), config('scout.meilisearch.key')))->getIndexes()->getTotal());");
+        let version = tinker(
+            r"echo json_encode((new Meilisearch\Client(config('scout.meilisearch.host'), config('scout.meilisearch.key')))->getIndexes()->getTotal());",
+        );
         assert!(version.trim().ends_with('0'), "{version}");
         let refused = curl(&["http://127.0.0.1:17700/indexes"]);
         assert!(refused.contains("missing_authorization_header"), "{refused}");

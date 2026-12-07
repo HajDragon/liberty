@@ -1,6 +1,11 @@
 //! "New project": folders that become sites straight away.
 
-use crate::{catalog, sites::valid_name, util::{run, write_atomic}, Stack};
+use crate::{
+    catalog,
+    sites::valid_name,
+    util::{run, write_atomic},
+    Stack,
+};
 use anyhow::{bail, Context, Result};
 use std::fs;
 
@@ -47,9 +52,13 @@ impl Stack {
         for extension in ["pdo_sqlite", "sqlite3"] {
             self.set_extension(&series, extension, true)?;
         }
-        let result = run(self
-            .composer_in(&series, &self.root.www())?
-            .args(["create-project", "--no-interaction", "--prefer-dist", package, name]));
+        let result = run(self.composer_in(&series, &self.root.www())?.args([
+            "create-project",
+            "--no-interaction",
+            "--prefer-dist",
+            package,
+            name,
+        ]));
         if let Err(e) = result {
             // Composer created this folder in this call, so removing it is safe.
             let _ = fs::remove_dir_all(self.root.www().join(name));

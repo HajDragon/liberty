@@ -86,11 +86,7 @@ impl Stack {
                 let series = catalog::series("php", v);
                 PhpVersion {
                     default: default.as_deref() == Some(&series),
-                    sites: sites
-                        .iter()
-                        .filter(|x| x.php.as_deref() == Some(&series))
-                        .map(|x| x.name.clone())
-                        .collect(),
+                    sites: sites.iter().filter(|x| x.php.as_deref() == Some(&series)).map(|x| x.name.clone()).collect(),
                     workers: s.php.get(&series).map(|p| p.workers).unwrap_or(4),
                     version: self.version(&format!("php:{series}")).unwrap_or_else(|| v.clone()),
                     series,
@@ -113,22 +109,15 @@ impl Stack {
     /// A patch version may be removed once another covers its series.
     pub fn php_remove(&self, version: &str) -> Result<()> {
         let series = catalog::series("php", version);
-        let siblings = catalog::installed(&self.root, "php")
-            .iter()
-            .filter(|v| catalog::series("php", v) == series)
-            .count();
+        let siblings =
+            catalog::installed(&self.root, "php").iter().filter(|v| catalog::series("php", v) == series).count();
         if siblings <= 1 {
             if let Some(info) = self.php_list().into_iter().find(|p| p.series == series) {
                 if info.default && self.php_list().len() > 1 {
                     bail!("PHP {series} is the default; pick another default first");
                 }
-                let explicit: Vec<String> = self
-                    .settings()
-                    .sites
-                    .iter()
-                    .filter(|(_, s)| s.php == series)
-                    .map(|(n, _)| n.clone())
-                    .collect();
+                let explicit: Vec<String> =
+                    self.settings().sites.iter().filter(|(_, s)| s.php == series).map(|(n, _)| n.clone()).collect();
                 if !explicit.is_empty() {
                     bail!("PHP {series} is used by: {}", explicit.join(", "));
                 }
@@ -152,13 +141,7 @@ impl Stack {
 
     pub fn extensions(&self, series: &str) -> Result<Vec<Extension>> {
         let exe = self.php_exe(series)?;
-        let enabled = self
-            .settings()
-            .php
-            .get(series)
-            .cloned()
-            .unwrap_or_default()
-            .extensions;
+        let enabled = self.settings().php.get(series).cloned().unwrap_or_default().extensions;
         let mut all: BTreeMap<String, Extension> = BTreeMap::new();
         // -n: no ini file, so only what is compiled in is listed.
         for line in run(command(&exe).args(["-n", "-m"]))?.lines() {
@@ -188,7 +171,10 @@ impl Stack {
         for (name, builds) in [("xdebug", &XDEBUG[..]), ("redis", &PHPREDIS[..])] {
             if !all.contains_key(name) && builds.iter().any(|x| x.0 == series) {
                 let name = name.to_string();
-                all.insert(name.clone(), Extension { name, enabled: false, builtin: false, custom: false, download: true });
+                all.insert(
+                    name.clone(),
+                    Extension { name, enabled: false, builtin: false, custom: false, download: true },
+                );
             }
         }
         let custom = crate::config::custom_files(&self.root, &format!("php:{series}"));
@@ -215,7 +201,8 @@ impl Stack {
 
     /// Download phpredis for one PHP series from php.net and check it.
     pub fn get_phpredis(&self, series: &str) -> Result<()> {
-        let (_, compiler, sha256) = *PHPREDIS.iter().find(|x| x.0 == series).context("no Redis extension for this PHP yet")?;
+        let (_, compiler, sha256) =
+            *PHPREDIS.iter().find(|x| x.0 == series).context("no Redis extension for this PHP yet")?;
         let url = format!("https://downloads.php.net/~windows/pecl/releases/redis/{PHPREDIS_VERSION}/php_redis-{PHPREDIS_VERSION}-{series}-nts-{compiler}-x64.zip");
         let target = self.php_exe(series)?.parent().context("PHP folder")?.join("ext").join("php_redis.dll");
         let file = catalog::fetch(&self.root, &url, sha256, &|_, _| {})?;
@@ -245,10 +232,7 @@ impl Stack {
     /// Copy a user-supplied DLL into this version. It stays off until switched on.
     pub fn add_extension(&self, series: &str, file: &Path) -> Result<String> {
         let file_name = file.file_name().context("not a file")?.to_string_lossy().into_owned();
-        let stem = file_name
-            .strip_suffix(".dll")
-            .context("choose a .dll file")?
-            .trim_start_matches("php_");
+        let stem = file_name.strip_suffix(".dll").context("choose a .dll file")?.trim_start_matches("php_");
         // Downloaded builds are often named php_xdebug-3.4.0-8.5-nts-vs17-x86_64.dll.
         let name = stem.split('-').next().unwrap_or(stem).to_ascii_lowercase();
         if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
@@ -314,11 +298,7 @@ impl Stack {
     /// Add or remove the default PHP on the user's PATH.
     /// Returns a warning when another PHP would still be found first.
     pub fn php_in_terminal(&self, on: bool) -> Result<Option<String>> {
-        let link = if on {
-            self.link_current_php()?
-        } else {
-            self.root.bin().join("php").join("current")
-        };
+        let link = if on { self.link_current_php()? } else { self.root.bin().join("php").join("current") };
         let dir = link.to_string_lossy().replace('\'', "''");
         let script = format!(
             "$p = @([Environment]::GetEnvironmentVariable('Path','User') -split ';' | Where-Object {{ $_ -and $_ -ne '{dir}' }}); \

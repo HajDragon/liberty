@@ -35,7 +35,10 @@ pub fn cli_path() -> Result<PathBuf> {
 pub(crate) fn still_connected(dir: &Path) -> Option<bool> {
     let file: Value = serde_json::from_str(&fs::read_to_string(dir.join(".mcp.json")).ok()?).ok()?;
     let command = file["mcpServers"]["liberty"]["command"].as_str()?;
-    Some(Path::new(command).is_file() && (!requires(dir, BOOST) || file["mcpServers"]["laravel-boost"]["command"] == command))
+    Some(
+        Path::new(command).is_file()
+            && (!requires(dir, BOOST) || file["mcpServers"]["laravel-boost"]["command"] == command),
+    )
 }
 
 /// The entries Liberty keeps in .mcp.json.
@@ -64,7 +67,8 @@ pub fn merge_mcp(existing: Option<&str>, entries: &[(&str, Value)]) -> Result<St
 }
 
 fn connected(dir: &Path, entries: &[(&str, Value)]) -> bool {
-    let file: Value = fs::read_to_string(dir.join(".mcp.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let file: Value =
+        fs::read_to_string(dir.join(".mcp.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     entries.iter().all(|(name, entry)| file["mcpServers"][name] == *entry)
 }
 
@@ -76,7 +80,11 @@ impl Stack {
         Ok(Agents {
             boost,
             connected: connected(&dir, &entries),
-            shared: command("git").args(["ls-files", "--error-unmatch", ".mcp.json"]).current_dir(&dir).output().is_ok_and(|o| o.status.success()),
+            shared: command("git")
+                .args(["ls-files", "--error-unmatch", ".mcp.json"])
+                .current_dir(&dir)
+                .output()
+                .is_ok_and(|o| o.status.success()),
             snippet: merge_mcp(None, &entries)?,
         })
     }
@@ -132,7 +140,10 @@ mod tests {
     #[test]
     fn other_servers_and_settings_stay_in_the_file() {
         let before = r#"{ "mcpServers": { "other": { "command": "x" }, "liberty": { "command": "old" } }, "note": 1 }"#;
-        let after: Value = serde_json::from_str(&merge_mcp(Some(before), &servers(Path::new("C:\\a b\\liberty-cli.exe"), true)).unwrap()).unwrap();
+        let after: Value = serde_json::from_str(
+            &merge_mcp(Some(before), &servers(Path::new("C:\\a b\\liberty-cli.exe"), true)).unwrap(),
+        )
+        .unwrap();
         assert_eq!(after["mcpServers"]["other"]["command"], "x");
         assert_eq!(after["mcpServers"]["liberty"]["command"], "C:\\a b\\liberty-cli.exe");
         assert_eq!(after["mcpServers"]["laravel-boost"]["args"][1], "boost:mcp");

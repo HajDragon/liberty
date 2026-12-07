@@ -21,23 +21,14 @@ pub struct Change {
 
 impl Change {
     pub fn insert(values: impl Iterator<Item = (String, Option<String>)>) -> Change {
-        Change {
-            op: "insert".into(),
-            key: Cells::new(),
-            values: values.collect(),
-        }
+        Change { op: "insert".into(), key: Cells::new(), values: values.collect() }
     }
 }
 
 /// Primary key, else a unique index with no nullable column. Binary keys cannot be matched.
 pub fn row_key(columns: &[Column], indexes: &[Index]) -> Vec<String> {
     let usable = |i: &&Index| {
-        i.unique
-            && i.columns.iter().all(|name| {
-                columns
-                    .iter()
-                    .any(|c| &c.name == name && !c.nullable && !c.binary)
-            })
+        i.unique && i.columns.iter().all(|name| columns.iter().any(|c| &c.name == name && !c.nullable && !c.binary))
     };
     indexes
         .iter()
@@ -54,13 +45,7 @@ struct Statement {
 }
 
 /// Renders one value either as a placeholder (collecting the parameter) or, for preview, inline.
-fn value(
-    d: Dialect,
-    column: &Column,
-    v: &Option<String>,
-    params: &mut Vec<String>,
-    preview: bool,
-) -> String {
+fn value(d: Dialect, column: &Column, v: &Option<String>, params: &mut Vec<String>, preview: bool) -> String {
     let Some(v) = v else { return "NULL".into() };
     if preview {
         return d.literal(v);
@@ -160,9 +145,8 @@ impl Conn {
             .iter()
             .map(|c| build(d, &d.table(schema, name), &meta.columns, &meta.key, c, false))
             .collect::<Result<Vec<_>>>()?;
-        let wrong = |n: u64, sql: &str| {
-            anyhow::anyhow!("a change matched {n} rows instead of 1, so nothing was saved.\n{sql}")
-        };
+        let wrong =
+            |n: u64, sql: &str| anyhow::anyhow!("a change matched {n} rows instead of 1, so nothing was saved.\n{sql}");
         match self {
             Conn::My(conn, _) => {
                 let mut tx = conn.start_transaction(mysql::TxOpts::default())?;
@@ -184,11 +168,8 @@ impl Conn {
             Conn::Pg(client) => {
                 let mut tx = client.transaction().map_err(pg_error)?;
                 for s in &statements {
-                    let params: Vec<&(dyn postgres::types::ToSql + Sync)> = s
-                        .params
-                        .iter()
-                        .map(|p| p as &(dyn postgres::types::ToSql + Sync))
-                        .collect();
+                    let params: Vec<&(dyn postgres::types::ToSql + Sync)> =
+                        s.params.iter().map(|p| p as &(dyn postgres::types::ToSql + Sync)).collect();
                     let affected = tx.execute(s.sql.as_str(), &params).map_err(pg_error)?;
                     if affected != 1 {
                         return Err(wrong(affected, &s.sql));
@@ -229,12 +210,7 @@ mod tests {
     }
 
     fn index(name: &str, columns: &[&str], primary: bool) -> Index {
-        Index {
-            name: name.into(),
-            columns: columns.iter().map(|s| s.to_string()).collect(),
-            unique: true,
-            primary,
-        }
+        Index { name: name.into(), columns: columns.iter().map(|s| s.to_string()).collect(), unique: true, primary }
     }
 
     #[test]
@@ -247,10 +223,7 @@ mod tests {
     #[test]
     fn values_are_parameters_and_keyless_updates_are_refused() {
         let columns = [column("id", false), column("na\"me", true)];
-        let mut change = Change {
-            op: "update".into(),
-            ..Change::default()
-        };
+        let mut change = Change { op: "update".into(), ..Change::default() };
         change.key.insert("id".into(), Some("1".into()));
         change.values.insert("na\"me".into(), Some("x'; DROP TABLE t; --".into()));
         let key = vec!["id".to_string()];

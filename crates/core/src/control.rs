@@ -17,8 +17,21 @@ use std::{
 /// path or free SQL, or touches the hosts file, certificates or PATH: callers include agents
 /// that read mail and logs written by strangers.
 pub const ALLOWED: [&str; 15] = [
-    "overview", "health", "app_processes", "app_log", "app_start", "app_stop", "start", "stop", "restart", "start_all", "stop_all",
-    "mail_list", "mail_message", "queue", "snapshot",
+    "overview",
+    "health",
+    "app_processes",
+    "app_log",
+    "app_start",
+    "app_stop",
+    "start",
+    "stop",
+    "restart",
+    "start_all",
+    "stop_all",
+    "mail_list",
+    "mail_message",
+    "queue",
+    "snapshot",
 ];
 
 fn file(root: &Root) -> PathBuf {
@@ -29,7 +42,9 @@ fn token() -> Result<String> {
     use windows_sys::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
     let mut bytes = [0u8; 32];
     // SAFETY: the buffer and its length belong together.
-    let status = unsafe { BCryptGenRandom(std::ptr::null_mut(), bytes.as_mut_ptr(), bytes.len() as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+    let status = unsafe {
+        BCryptGenRandom(std::ptr::null_mut(), bytes.as_mut_ptr(), bytes.len() as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG)
+    };
     if status != 0 {
         bail!("Windows gave no random numbers");
     }
@@ -86,7 +101,8 @@ pub fn call(root: &Root, method: &str, args: Value) -> Result<Value> {
     let stored = fs::read_to_string(file(root)).map_err(|_| closed())?;
     let address: Value = serde_json::from_str(&unprotect(stored.trim())?)?;
     let port = address["port"].as_u64().context("damaged address file")? as u16;
-    let mut stream = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(2)).map_err(|_| closed())?;
+    let mut stream =
+        TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(2)).map_err(|_| closed())?;
     writeln!(stream, "{}", json!({ "token": address["token"], "method": method, "args": args }))?;
     stream.set_read_timeout(Some(Duration::from_secs(600)))?;
     let mut reply = String::new();
@@ -112,7 +128,8 @@ mod tests {
         for method in ["sync_hosts", "trust_ca", "query", "snapshot_restore", "mail_delete"] {
             assert!(call(&root, method, json!({})).unwrap_err().to_string().contains("outside the app"), "{method}");
         }
-        let address: Value = serde_json::from_str(&unprotect(&fs::read_to_string(file(&root)).unwrap()).unwrap()).unwrap();
+        let address: Value =
+            serde_json::from_str(&unprotect(&fs::read_to_string(file(&root)).unwrap()).unwrap()).unwrap();
         let mut stream = TcpStream::connect(("127.0.0.1", address["port"].as_u64().unwrap() as u16)).unwrap();
         writeln!(stream, "{}", json!({ "token": "guess", "method": "overview" })).unwrap();
         let mut reply = String::new();

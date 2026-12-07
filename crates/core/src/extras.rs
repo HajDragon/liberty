@@ -114,7 +114,8 @@ impl Stack {
             bail!("unknown service");
         }
         if self.version(id).is_none() {
-            let package = catalog::packages().into_iter().find(|p| p.service == id).context("not in the download list")?;
+            let package =
+                catalog::packages().into_iter().find(|p| p.service == id).context("not in the download list")?;
             catalog::install(&self.root, &package, &|_, _| {})?;
         }
         self.update(|s| {
@@ -153,7 +154,12 @@ impl Stack {
         let services = [
             ("redis", "Redis", "Cache, sessions and queues", uses_redis(&env)),
             ("meilisearch", "Meilisearch", "Full-text search with Laravel Scout", uses_meilisearch(&env)),
-            ("rustfs", "RustFS", "S3-compatible file storage", envfile::get(&env, "FILESYSTEM_DISK").as_deref() == Some("s3")),
+            (
+                "rustfs",
+                "RustFS",
+                "S3-compatible file storage",
+                envfile::get(&env, "FILESYSTEM_DISK").as_deref() == Some("s3"),
+            ),
         ];
         Ok(services
             .into_iter()
@@ -172,7 +178,9 @@ impl Stack {
     /// `composer require` what the project needs to talk to a service.
     pub fn service_require(&self, name: &str, id: &str) -> Result<()> {
         let site = self.site(name)?;
-        if envfile::get(&fs::read_to_string(site.dir.join(".env")).unwrap_or_default(), "APP_ENV").as_deref() == Some("production") {
+        if envfile::get(&fs::read_to_string(site.dir.join(".env")).unwrap_or_default(), "APP_ENV").as_deref()
+            == Some("production")
+        {
             bail!("APP_ENV is production; Liberty does not change this project");
         }
         let missing: Vec<&str> = packages_for(id).iter().copied().filter(|p| !requires(&site.dir, p)).collect();

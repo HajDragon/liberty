@@ -28,10 +28,7 @@ async fn api(app: AppHandle, state: State<'_, Arc<App>>, method: String, args: V
 }
 
 fn exe_dir() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("."))
+    std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("."))
 }
 
 fn show(app: &AppHandle) {
@@ -105,9 +102,7 @@ fn main() {
                 })
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
+                        button: MouseButton::Left, button_state: MouseButtonState::Up, ..
                     } = event
                     {
                         show(tray.app_handle());

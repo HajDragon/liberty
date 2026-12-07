@@ -76,9 +76,9 @@ pub fn stale_hot(dir: &Path) -> bool {
     let Ok(url) = fs::read_to_string(dir.join("public/hot")) else { return false };
     // Ask the very address in the file: another server may use the same port elsewhere.
     let address = url.trim().split("://").last().unwrap_or_default().trim_end_matches('/');
-    let reachable = address.to_socket_addrs().is_ok_and(|mut found| {
-        found.any(|a| TcpStream::connect_timeout(&a, Duration::from_millis(300)).is_ok())
-    });
+    let reachable = address
+        .to_socket_addrs()
+        .is_ok_and(|mut found| found.any(|a| TcpStream::connect_timeout(&a, Duration::from_millis(300)).is_ok()));
     !reachable
 }
 

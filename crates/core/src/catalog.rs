@@ -34,10 +34,7 @@ pub fn series(service: &str, version: &str) -> String {
 
 /// Numeric ordering, so 8.10 is newer than 8.9.
 pub fn version_key(version: &str) -> Vec<u64> {
-    version
-        .split(['.', '-'])
-        .map(|p| p.parse().unwrap_or(0))
-        .collect()
+    version.split(['.', '-']).map(|p| p.parse().unwrap_or(0)).collect()
 }
 
 /// The program that proves a version folder is usable.
@@ -91,12 +88,7 @@ fn hash_file(path: &Path) -> Result<String> {
 }
 
 /// Fetch to downloads/ and check the hash. A cached good copy is reused.
-pub fn fetch(
-    root: &Root,
-    url: &str,
-    sha256: &str,
-    progress: &dyn Fn(u64, u64),
-) -> Result<std::path::PathBuf> {
+pub fn fetch(root: &Root, url: &str, sha256: &str, progress: &dyn Fn(u64, u64)) -> Result<std::path::PathBuf> {
     if !url.starts_with("https://") {
         bail!("refusing a download that is not HTTPS: {url}");
     }
@@ -107,9 +99,7 @@ pub fn fetch(
         return Ok(target);
     }
     let part = root.downloads().join(format!("{name}.part"));
-    let response = ureq::get(url)
-        .call()
-        .with_context(|| format!("download failed: {url}"))?;
+    let response = ureq::get(url).call().with_context(|| format!("download failed: {url}"))?;
     let total = response.body().content_length().unwrap_or(0);
     let mut reader = response.into_body().into_reader();
     let mut file = fs::File::create(&part)?;
@@ -141,17 +131,9 @@ pub fn fetch(
 fn skipped(path: &str) -> bool {
     let p = path.to_ascii_lowercase();
     p.ends_with(".pdb")
-        || [
-            "pgadmin 4/",
-            "stackbuilder/",
-            "symbols/",
-            "mysql-test/",
-            "lib/debug/",
-            "sql-bench/",
-            "mariadb-test/",
-        ]
-        .iter()
-        .any(|s| p.contains(s))
+        || ["pgadmin 4/", "stackbuilder/", "symbols/", "mysql-test/", "lib/debug/", "sql-bench/", "mariadb-test/"]
+            .iter()
+            .any(|s| p.contains(s))
 }
 
 /// Unzip into `dest`, dropping a single top-level folder if the zip has one.
@@ -202,10 +184,7 @@ pub fn install(root: &Root, package: &Package, progress: &dyn Fn(u64, u64)) -> R
         return Ok(());
     }
     let file = fetch(root, &package.url, &package.sha256, progress)?;
-    let staging = root
-        .bin()
-        .join(&package.service)
-        .join(format!(".new-{}", package.version));
+    let staging = root.bin().join(&package.service).join(format!(".new-{}", package.version));
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging)?;
     // Composer and Meilisearch are a single file, not an archive.
@@ -228,8 +207,7 @@ pub fn uninstall(root: &Root, service: &str, version: &str) -> Result<()> {
     if !installed(root, service).iter().any(|v| v == version) {
         bail!("{service} {version} is not installed");
     }
-    fs::remove_dir_all(root.version_dir(service, version))
-        .context("could not remove it; stop the service first")
+    fs::remove_dir_all(root.version_dir(service, version)).context("could not remove it; stop the service first")
 }
 
 #[cfg(test)]

@@ -31,7 +31,18 @@ pub struct Php {
 }
 
 pub const DEFAULT_EXTENSIONS: [&str; 12] = [
-    "curl", "fileinfo", "gd", "intl", "mbstring", "mysqli", "openssl", "pdo_mysql", "pdo_pgsql", "pdo_sqlite", "sqlite3", "zip",
+    "curl",
+    "fileinfo",
+    "gd",
+    "intl",
+    "mbstring",
+    "mysqli",
+    "openssl",
+    "pdo_mysql",
+    "pdo_pgsql",
+    "pdo_sqlite",
+    "sqlite3",
+    "zip",
 ];
 
 impl Default for Php {
@@ -98,11 +109,7 @@ pub struct Settings {
 }
 
 fn server(enabled: bool, port: u16) -> Server {
-    Server {
-        enabled,
-        port,
-        ..Default::default()
-    }
+    Server { enabled, port, ..Default::default() }
 }
 
 impl Default for Settings {

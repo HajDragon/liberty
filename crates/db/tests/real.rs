@@ -66,13 +66,41 @@ fn exercise(stack: &Stack, engine: &str, port: u16) {
     // ---------- structure ----------
     let id = json!({"name":"id","kind":if pg {"bigint"} else {"bigint unsigned"},"nullable":false,"default":"","auto":true,"primary":true});
     let col = |name: &str, kind: &str, nullable: bool, default: &str| json!({"name":name,"kind":kind,"nullable":nullable,"default":default,"auto":false,"primary":false});
-    run(&mut db, engine, json!({"action":"create_table","schema":schema,"name":"people","columns":[id, col("name","varchar(200)",false,""), col("note","text",true,""), col("active",if pg {"boolean"} else {"tinyint(1)"},false,if pg {"true"} else {"1"})]}));
-    run(&mut db, engine, json!({"action":"create_table","schema":schema,"name":"pets","columns":[id, col("owner_id",if pg {"bigint"} else {"bigint unsigned"},false,""), col("pet","varchar(50)",true,"")]}));
-    run(&mut db, engine, json!({"action":"add_column","schema":schema,"name":"people","column":col("born","date",true,"")}));
-    run(&mut db, engine, json!({"action":"add_column","schema":schema,"name":"people","column":col("scratch","int",true,"")}));
-    run(&mut db, engine, json!({"action":"change_column","schema":schema,"name":"people","from":col("scratch","integer",true,""),"column":col("score","bigint",false,"7")}));
-    run(&mut db, engine, json!({"action":"add_index","schema":schema,"name":"people","index":"people_name","columns":["name"],"unique":true}));
-    run(&mut db, engine, json!({"action":"add_foreign_key","schema":schema,"name":"pets","constraint":"fk_pet_owner","columns":["owner_id"],"ref_schema":schema,"ref_table":"people","ref_columns":["id"],"on_delete":"CASCADE","on_update":"NO ACTION"}));
+    run(
+        &mut db,
+        engine,
+        json!({"action":"create_table","schema":schema,"name":"people","columns":[id, col("name","varchar(200)",false,""), col("note","text",true,""), col("active",if pg {"boolean"} else {"tinyint(1)"},false,if pg {"true"} else {"1"})]}),
+    );
+    run(
+        &mut db,
+        engine,
+        json!({"action":"create_table","schema":schema,"name":"pets","columns":[id, col("owner_id",if pg {"bigint"} else {"bigint unsigned"},false,""), col("pet","varchar(50)",true,"")]}),
+    );
+    run(
+        &mut db,
+        engine,
+        json!({"action":"add_column","schema":schema,"name":"people","column":col("born","date",true,"")}),
+    );
+    run(
+        &mut db,
+        engine,
+        json!({"action":"add_column","schema":schema,"name":"people","column":col("scratch","int",true,"")}),
+    );
+    run(
+        &mut db,
+        engine,
+        json!({"action":"change_column","schema":schema,"name":"people","from":col("scratch","integer",true,""),"column":col("score","bigint",false,"7")}),
+    );
+    run(
+        &mut db,
+        engine,
+        json!({"action":"add_index","schema":schema,"name":"people","index":"people_name","columns":["name"],"unique":true}),
+    );
+    run(
+        &mut db,
+        engine,
+        json!({"action":"add_foreign_key","schema":schema,"name":"pets","constraint":"fk_pet_owner","columns":["owner_id"],"ref_schema":schema,"ref_table":"people","ref_columns":["id"],"on_delete":"CASCADE","on_update":"NO ACTION"}),
+    );
 
     let tables = db.tables(database).unwrap();
     assert_eq!(tables.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["people", "pets"], "{engine}");
@@ -85,7 +113,9 @@ fn exercise(stack: &Stack, engine: &str, port: u16) {
     assert!(db.definition(schema, "people").unwrap().contains("CREATE TABLE"));
 
     // ---------- rows ----------
-    let insert = |name: &str, note: Value| from::<Change>(json!({"op":"insert","values":{"name":name,"note":note,"born":"2001-02-03"}}));
+    let insert = |name: &str, note: Value| {
+        from::<Change>(json!({"op":"insert","values":{"name":name,"note":note,"born":"2001-02-03"}}))
+    };
     let inserts = [insert("alice", json!(TRICKY)), insert("bob", Value::Null), insert("100%_x", json!(""))];
     assert!(db.preview(schema, "people", &inserts).unwrap()[0].starts_with("INSERT INTO"));
     db.apply(schema, "people", &inserts).unwrap();
@@ -99,7 +129,10 @@ fn exercise(stack: &Stack, engine: &str, port: u16) {
     let alice = all.rows[0][at("id")].clone().unwrap();
 
     // Filters treat % and _ as ordinary characters.
-    let filtered = |db: &mut Conn, op: &str, value: &str| db.count(schema, "people", &from::<Vec<liberty_db::Filter>>(json!([{"column":"name","op":op,"value":value}]))).unwrap();
+    let filtered = |db: &mut Conn, op: &str, value: &str| {
+        db.count(schema, "people", &from::<Vec<liberty_db::Filter>>(json!([{"column":"name","op":op,"value":value}])))
+            .unwrap()
+    };
     assert_eq!(filtered(&mut db, "contains", "%_"), 1);
     assert_eq!(filtered(&mut db, "eq", "bob"), 1);
     assert_eq!(filtered(&mut db, "starts", "ali"), 1);
@@ -116,7 +149,9 @@ fn exercise(stack: &Stack, engine: &str, port: u16) {
     assert!(db.apply(schema, "people", &[good, ghost]).is_err());
     assert_eq!(filtered(&mut db, "eq", "changed"), 0, "{engine} did not roll back");
 
-    let update = from::<Change>(json!({"op":"update","key":{"id":alice},"values":{"note":null,"active":if pg {"false"} else {"0"},"score":"12"}}));
+    let update = from::<Change>(
+        json!({"op":"update","key":{"id":alice},"values":{"note":null,"active":if pg {"false"} else {"0"},"score":"12"}}),
+    );
     let bob = all.rows[1][at("id")].clone().unwrap();
     db.apply(schema, "people", &[update, from::<Change>(json!({"op":"delete","key":{"id":bob}}))]).unwrap();
     assert_eq!(db.count(schema, "people", &[]).unwrap(), 2);
@@ -208,8 +243,16 @@ fn exercise(stack: &Stack, engine: &str, port: u16) {
     let mut db = Conn::open(&target(engine, port, "", database)).unwrap();
 
     // ---------- cleanup ----------
-    run(&mut db, engine, json!({"action":"drop_foreign_key","schema":schema,"name":"pets","constraint":"fk_pet_owner"}));
-    run(&mut db, engine, json!({"action":"drop_index","schema":schema,"name":"people","index":"people_name","primary":false}));
+    run(
+        &mut db,
+        engine,
+        json!({"action":"drop_foreign_key","schema":schema,"name":"pets","constraint":"fk_pet_owner"}),
+    );
+    run(
+        &mut db,
+        engine,
+        json!({"action":"drop_index","schema":schema,"name":"people","index":"people_name","primary":false}),
+    );
     run(&mut db, engine, json!({"action":"drop_column","schema":schema,"name":"people","column":"born"}));
     run(&mut db, engine, json!({"action":"rename_table","schema":schema,"name":"pets","to":"animals"}));
     run(&mut db, engine, json!({"action":"truncate_table","schema":schema,"name":"animals"}));
@@ -257,7 +300,8 @@ fn copy_between_mysql_and_mariadb() {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         for (from, to) in [("mysql", "mariadb"), ("mariadb", "mysql")] {
             let database = format!("copy_from_{from}");
-            let open = |engine: &str, db: &str| Conn::open(&target(engine, stack.settings().port(engine), "", db)).unwrap();
+            let open =
+                |engine: &str, db: &str| Conn::open(&target(engine, stack.settings().port(engine), "", db)).unwrap();
             for engine in [from, to] {
                 open(engine, "").query(&format!("DROP DATABASE IF EXISTS {database}"), 1).unwrap();
             }

@@ -21,10 +21,7 @@ fn ca_params() -> CertificateParams {
     p.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
     // Even a stolen key cannot impersonate a real website.
     p.name_constraints = Some(NameConstraints {
-        permitted_subtrees: vec![
-            GeneralSubtree::DnsName("test".into()),
-            GeneralSubtree::DnsName("localhost".into()),
-        ],
+        permitted_subtrees: vec![GeneralSubtree::DnsName("test".into()), GeneralSubtree::DnsName("localhost".into())],
         excluded_subtrees: vec![],
     });
     let now = time::OffsetDateTime::now_utc();

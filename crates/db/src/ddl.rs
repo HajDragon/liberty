@@ -19,17 +19,60 @@ pub struct ColumnDef {
 #[derive(Deserialize, Debug)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
-    CreateDatabase { name: String },
-    DropDatabase { name: String },
-    CreateTable { schema: String, name: String, columns: Vec<ColumnDef> },
-    RenameTable { schema: String, name: String, to: String },
-    TruncateTable { schema: String, name: String },
-    DropTable { schema: String, name: String, view: bool },
-    AddColumn { schema: String, name: String, column: ColumnDef },
-    ChangeColumn { schema: String, name: String, from: ColumnDef, column: ColumnDef },
-    DropColumn { schema: String, name: String, column: String },
-    AddIndex { schema: String, name: String, index: String, columns: Vec<String>, unique: bool },
-    DropIndex { schema: String, name: String, index: String, primary: bool },
+    CreateDatabase {
+        name: String,
+    },
+    DropDatabase {
+        name: String,
+    },
+    CreateTable {
+        schema: String,
+        name: String,
+        columns: Vec<ColumnDef>,
+    },
+    RenameTable {
+        schema: String,
+        name: String,
+        to: String,
+    },
+    TruncateTable {
+        schema: String,
+        name: String,
+    },
+    DropTable {
+        schema: String,
+        name: String,
+        view: bool,
+    },
+    AddColumn {
+        schema: String,
+        name: String,
+        column: ColumnDef,
+    },
+    ChangeColumn {
+        schema: String,
+        name: String,
+        from: ColumnDef,
+        column: ColumnDef,
+    },
+    DropColumn {
+        schema: String,
+        name: String,
+        column: String,
+    },
+    AddIndex {
+        schema: String,
+        name: String,
+        index: String,
+        columns: Vec<String>,
+        unique: bool,
+    },
+    DropIndex {
+        schema: String,
+        name: String,
+        index: String,
+        primary: bool,
+    },
     AddForeignKey {
         schema: String,
         name: String,
@@ -41,12 +84,35 @@ pub enum Action {
         on_delete: String,
         on_update: String,
     },
-    DropForeignKey { schema: String, name: String, constraint: String },
-    CreateUser { user: String, host: String, password: String },
-    DropUser { user: String, host: String },
-    SetPassword { user: String, host: String, password: String },
-    Grant { user: String, host: String, database: String },
-    Revoke { user: String, host: String, database: String },
+    DropForeignKey {
+        schema: String,
+        name: String,
+        constraint: String,
+    },
+    CreateUser {
+        user: String,
+        host: String,
+        password: String,
+    },
+    DropUser {
+        user: String,
+        host: String,
+    },
+    SetPassword {
+        user: String,
+        host: String,
+        password: String,
+    },
+    Grant {
+        user: String,
+        host: String,
+        database: String,
+    },
+    Revoke {
+        user: String,
+        host: String,
+        database: String,
+    },
 }
 
 fn plain(part: &str, what: &str) -> Result<()> {
@@ -115,7 +181,8 @@ pub fn statements(d: Dialect, action: &Action) -> Result<Vec<String>> {
             }]
         }
         DropDatabase { name } => {
-            let system = ["mysql", "information_schema", "performance_schema", "sys", "postgres", "template0", "template1"];
+            let system =
+                ["mysql", "information_schema", "performance_schema", "sys", "postgres", "template0", "template1"];
             if system.contains(&name.to_ascii_lowercase().as_str()) {
                 bail!("{name} is a system database");
             }
@@ -151,7 +218,11 @@ pub fn statements(d: Dialect, action: &Action) -> Result<Vec<String>> {
             let table = d.table(schema, name);
             match d {
                 // shortcut: CHANGE rewrites the whole definition; comments and ON UPDATE are not carried over.
-                MySql => vec![format!("ALTER TABLE {table} CHANGE COLUMN {} {}", d.ident(&from.name), column_sql(d, column)?)],
+                MySql => vec![format!(
+                    "ALTER TABLE {table} CHANGE COLUMN {} {}",
+                    d.ident(&from.name),
+                    column_sql(d, column)?
+                )],
                 Postgres | Sqlite => {
                     named(&column.name)?;
                     plain(&column.kind, "the type")?;
@@ -159,7 +230,10 @@ pub fn statements(d: Dialect, action: &Action) -> Result<Vec<String>> {
                     let mut out = Vec::new();
                     let col = d.ident(&from.name);
                     if from.kind != column.kind {
-                        out.push(format!("ALTER TABLE {table} ALTER COLUMN {col} TYPE {} USING {col}::{}", column.kind, column.kind));
+                        out.push(format!(
+                            "ALTER TABLE {table} ALTER COLUMN {col} TYPE {} USING {col}::{}",
+                            column.kind, column.kind
+                        ));
                     }
                     if from.nullable != column.nullable {
                         let change = if column.nullable { "DROP" } else { "SET" };
@@ -185,15 +259,32 @@ pub fn statements(d: Dialect, action: &Action) -> Result<Vec<String>> {
         AddIndex { schema, name, index, columns, unique } => {
             named(index)?;
             let unique = if *unique { "UNIQUE " } else { "" };
-            vec![format!("CREATE {unique}INDEX {} ON {} ({})", d.ident(index), d.table(schema, name), list(d, columns)?)]
+            vec![format!(
+                "CREATE {unique}INDEX {} ON {} ({})",
+                d.ident(index),
+                d.table(schema, name),
+                list(d, columns)?
+            )]
         }
         DropIndex { schema, name, index, primary } => vec![match (d, primary) {
             (MySql, true) => format!("ALTER TABLE {} DROP PRIMARY KEY", d.table(schema, name)),
             (MySql, false) => format!("DROP INDEX {} ON {}", d.ident(index), d.table(schema, name)),
-            (Postgres | Sqlite, true) => format!("ALTER TABLE {} DROP CONSTRAINT {}", d.table(schema, name), d.ident(index)),
+            (Postgres | Sqlite, true) => {
+                format!("ALTER TABLE {} DROP CONSTRAINT {}", d.table(schema, name), d.ident(index))
+            }
             (Postgres | Sqlite, false) => format!("DROP INDEX {}", d.table(schema, index)),
         }],
-        AddForeignKey { schema, name, constraint, columns, ref_schema, ref_table, ref_columns, on_delete, on_update } => {
+        AddForeignKey {
+            schema,
+            name,
+            constraint,
+            columns,
+            ref_schema,
+            ref_table,
+            ref_columns,
+            on_delete,
+            on_update,
+        } => {
             named(constraint)?;
             vec![format!(
                 "ALTER TABLE {} ADD CONSTRAINT {} FOREIGN KEY ({}) REFERENCES {} ({}) ON DELETE {} ON UPDATE {}",
@@ -208,7 +299,9 @@ pub fn statements(d: Dialect, action: &Action) -> Result<Vec<String>> {
         }
         DropForeignKey { schema, name, constraint } => vec![match d {
             MySql => format!("ALTER TABLE {} DROP FOREIGN KEY {}", d.table(schema, name), d.ident(constraint)),
-            Postgres | Sqlite => format!("ALTER TABLE {} DROP CONSTRAINT {}", d.table(schema, name), d.ident(constraint)),
+            Postgres | Sqlite => {
+                format!("ALTER TABLE {} DROP CONSTRAINT {}", d.table(schema, name), d.ident(constraint))
+            }
         }],
         CreateUser { user, host, password } => {
             named(user)?;
@@ -237,7 +330,9 @@ pub fn statements(d: Dialect, action: &Action) -> Result<Vec<String>> {
         }],
         Revoke { user, host, database } => vec![match d {
             MySql => format!("REVOKE ALL PRIVILEGES ON {}.* FROM {}", d.ident(database), account(user, host)),
-            Postgres | Sqlite => format!("REVOKE ALL PRIVILEGES ON DATABASE {} FROM {}", d.ident(database), d.ident(user)),
+            Postgres | Sqlite => {
+                format!("REVOKE ALL PRIVILEGES ON DATABASE {} FROM {}", d.ident(database), d.ident(user))
+            }
         }],
     })
 }

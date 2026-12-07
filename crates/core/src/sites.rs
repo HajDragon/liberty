@@ -91,10 +91,7 @@ pub fn list(root: &Root, settings: &Settings, installed_php: &[String]) -> Vec<S
 }
 
 pub fn default_php(settings: &Settings, installed_php: &[String]) -> Option<String> {
-    let series: Vec<String> = installed_php
-        .iter()
-        .map(|v| crate::catalog::series("php", v))
-        .collect();
+    let series: Vec<String> = installed_php.iter().map(|v| crate::catalog::series("php", v)).collect();
     if series.contains(&settings.php_default) {
         Some(settings.php_default.clone())
     } else {

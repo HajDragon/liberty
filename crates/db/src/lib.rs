@@ -215,9 +215,7 @@ fn hex(bytes: &[u8]) -> String {
 
 fn is_binary(kind: &str) -> bool {
     let k = kind.to_ascii_lowercase();
-    ["blob", "binary", "bytea", "bit(", "geometry", "point", "polygon", "linestring"]
-        .iter()
-        .any(|t| k.contains(t))
+    ["blob", "binary", "bytea", "bit(", "geometry", "point", "polygon", "linestring"].iter().any(|t| k.contains(t))
 }
 
 fn text(row: &[Option<String>], i: usize) -> String {
@@ -372,9 +370,11 @@ impl Conn {
                  ORDER BY 1, 2"
                 .to_string(),
             // SQLite keeps no row estimate or table size.
-            Dialect::Sqlite => "SELECT '', name, type = 'view', 0, 0 FROM sqlite_master WHERE type IN ('table', 'view') \
+            Dialect::Sqlite => {
+                "SELECT '', name, type = 'view', 0, 0 FROM sqlite_master WHERE type IN ('table', 'view') \
                  AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name"
-                .to_string(),
+                    .to_string()
+            }
         };
         Ok(self
             .select(&sql)?
@@ -522,13 +522,7 @@ impl Conn {
             Dialect::Postgres | Dialect::Sqlite => true,
         };
         let key = edit::row_key(&columns, &indexes);
-        Ok(TableMeta {
-            columns,
-            indexes,
-            foreign_keys,
-            key,
-            transactional,
-        })
+        Ok(TableMeta { columns, indexes, foreign_keys, key, transactional })
     }
 
     fn where_clause(&self, filters: &[Filter]) -> Result<String> {
@@ -560,11 +554,7 @@ impl Conn {
                 other => bail!("unknown filter {other}"),
             });
         }
-        Ok(if parts.is_empty() {
-            String::new()
-        } else {
-            format!(" WHERE {}", parts.join(" AND "))
-        })
+        Ok(if parts.is_empty() { String::new() } else { format!(" WHERE {}", parts.join(" AND ")) })
     }
 
     pub fn rows(&mut self, schema: &str, name: &str, page: &Page) -> Result<Grid> {
@@ -589,11 +579,7 @@ impl Conn {
     }
 
     pub fn count(&mut self, schema: &str, name: &str, filters: &[Filter]) -> Result<u64> {
-        let sql = format!(
-            "SELECT COUNT(*) FROM {}{}",
-            self.dialect().table(schema, name),
-            self.where_clause(filters)?
-        );
+        let sql = format!("SELECT COUNT(*) FROM {}{}", self.dialect().table(schema, name), self.where_clause(filters)?);
         let rows = self.select(&sql)?;
         text(rows.first().context("no count")?, 0).parse().context("no count")
     }
@@ -618,12 +604,7 @@ impl Conn {
         Ok(self
             .select(sql)?
             .iter()
-            .map(|r| Variable {
-                name: text(r, 0),
-                value: text(r, 1),
-                category: text(r, 2),
-                help: text(r, 3),
-            })
+            .map(|r| Variable { name: text(r, 0), value: text(r, 1), category: text(r, 2), help: text(r, 3) })
             .collect())
     }
 
@@ -706,7 +687,9 @@ impl Conn {
                     "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = {}::regclass AND contype IN ('p','u','f','c') ORDER BY contype DESC, conname",
                     d.literal(&d.table(schema, name))
                 ))?;
-                lines.extend(constraints.iter().map(|r| format!("  CONSTRAINT {} {}", d.ident(&text(r, 0)), text(r, 1))));
+                lines.extend(
+                    constraints.iter().map(|r| format!("  CONSTRAINT {} {}", d.ident(&text(r, 0)), text(r, 1))),
+                );
                 Ok(format!("CREATE TABLE {} (\n{}\n);", d.table(schema, name), lines.join(",\n")))
             }
         }

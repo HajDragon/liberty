@@ -1,6 +1,8 @@
 //! Starting, watching and stopping server processes.
 
-use crate::util::{command, port_free, port_open, port_owner, process_path, kill_pid, tail, tail_file, write_atomic, Root};
+use crate::util::{
+    command, kill_pid, port_free, port_open, port_owner, process_path, tail, tail_file, write_atomic, Root,
+};
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use std::{
@@ -34,11 +36,7 @@ pub struct Cmd {
 
 impl Cmd {
     pub fn new(program: PathBuf, args: &[&str]) -> Cmd {
-        Cmd {
-            program,
-            args: args.iter().map(|s| s.to_string()).collect(),
-            env: Vec::new(),
-        }
+        Cmd { program, args: args.iter().map(|s| s.to_string()).collect(), env: Vec::new() }
     }
     pub fn build(&self, cwd: &PathBuf) -> Command {
         let mut c = command(&self.program);
@@ -130,9 +128,7 @@ fn spawn(launch: &Launch, index: usize, job: Option<&Job>) -> Result<Child> {
     let log = fs::OpenOptions::new().create(true).append(true).open(&launch.log)?;
     let mut c = cmd.build(&launch.cwd);
     c.stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));
-    let child = c
-        .spawn()
-        .with_context(|| format!("could not start {}", cmd.program.display()))?;
+    let child = c.spawn().with_context(|| format!("could not start {}", cmd.program.display()))?;
     if let Some(job) = job {
         unsafe {
             AssignProcessToJobObject(job.0, child.as_raw_handle() as HANDLE);
@@ -148,18 +144,12 @@ fn read_pid(launch: &Launch) -> Option<u32> {
 
 /// A PID only counts if it still belongs to the program we expect.
 fn pid_matches(pid: u32, exe_name: &str) -> bool {
-    process_path(pid).is_some_and(|p| {
-        p.file_name()
-            .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(exe_name))
-    })
+    process_path(pid).is_some_and(|p| p.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(exe_name)))
 }
 
 impl Supervisor {
     pub fn new(root: Root) -> Supervisor {
-        Supervisor {
-            root,
-            procs: Mutex::new(HashMap::new()),
-        }
+        Supervisor { root, procs: Mutex::new(HashMap::new()) }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Proc>> {
@@ -176,11 +166,7 @@ impl Supervisor {
 
     pub fn state(&self, id: &str) -> (State, String, Option<u32>) {
         match self.lock().get(id) {
-            Some(p) => (
-                p.state,
-                p.message.clone(),
-                p.pid.or_else(|| p.children.first().map(|c| c.1.id())),
-            ),
+            Some(p) => (p.state, p.message.clone(), p.pid.or_else(|| p.children.first().map(|c| c.1.id()))),
             None => (State::Stopped, String::new(), None),
         }
     }
@@ -287,17 +273,15 @@ impl Supervisor {
         let started = Instant::now();
         let deadline = started + Duration::from_secs(90);
         loop {
-            let exited = proc
-                .children
-                .iter_mut()
-                .any(|(_, c)| !matches!(c.try_wait(), Ok(None)));
+            let exited = proc.children.iter_mut().any(|(_, c)| !matches!(c.try_wait(), Ok(None)));
             if exited {
                 kill_all(&mut proc);
                 remove_leftover(launch);
                 bail!("the server stopped while starting.\n{}", recent());
             }
             // Without a port, surviving the first moment counts as started.
-            let ready = |port: u16| if port == 0 { started.elapsed() > Duration::from_millis(1500) } else { port_open(port) };
+            let ready =
+                |port: u16| if port == 0 { started.elapsed() > Duration::from_millis(1500) } else { port_open(port) };
             if launch.processes.iter().all(|(port, _)| ready(*port)) {
                 break;
             }
@@ -415,9 +399,7 @@ fn alive(proc: &mut Proc) -> bool {
     if let Some(pid) = proc.pid {
         return process_path(pid).is_some();
     }
-    proc.children
-        .iter_mut()
-        .any(|(_, c)| matches!(c.try_wait(), Ok(None)))
+    proc.children.iter_mut().any(|(_, c)| matches!(c.try_wait(), Ok(None)))
 }
 
 fn stop_now(proc: &mut Proc, force: bool) -> Result<()> {

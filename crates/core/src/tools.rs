@@ -191,7 +191,9 @@ fn refusal(args: &[String]) -> Option<&'static str> {
         "tinker" | "db" => return Some("it needs a terminal (use the Terminal button on the Sites screen)"),
         "serve" => return Some("Liberty already serves this project"),
         "queue:work" if has("--once") || has("--stop-when-empty") => {}
-        "queue:work" | "queue:listen" | "schedule:work" | "reverb:start" => return Some("start it under Processes instead"),
+        "queue:work" | "queue:listen" | "schedule:work" | "reverb:start" => {
+            return Some("start it under Processes instead")
+        }
         "dev" | "pail" | "horizon" | "octane:start" => return Some("it keeps running or does not work on Windows"),
         _ => {}
     }
@@ -202,7 +204,9 @@ fn refusal(args: &[String]) -> Option<&'static str> {
 fn changes_database(args: &[String]) -> bool {
     let name = args.first().map(String::as_str).unwrap_or_default();
     let preview = matches!(name, "migrate" | "migrate:rollback") && args.iter().any(|a| a == "--pretend");
-    (name == "db:wipe" || name == "db:seed" || name == "migrate" || name.starts_with("migrate:")) && name != "migrate:status" && !preview
+    (name == "db:wipe" || name == "db:seed" || name == "migrate" || name.starts_with("migrate:"))
+        && name != "migrate:status"
+        && !preview
 }
 
 #[derive(Serialize)]
@@ -274,7 +278,8 @@ impl Stack {
             .filter_map(|e| {
                 let name = e.file_name().to_string_lossy().into_owned();
                 let meta = e.metadata().ok()?;
-                (meta.is_file() && name.ends_with(".log")).then(|| (meta.modified().unwrap_or(std::time::UNIX_EPOCH), name))
+                (meta.is_file() && name.ends_with(".log"))
+                    .then(|| (meta.modified().unwrap_or(std::time::UNIX_EPOCH), name))
             })
             .collect();
         found.sort_by(|a, b| b.cmp(a));
@@ -322,7 +327,8 @@ impl Stack {
         }
         let engine = self.own_database(&env).context("the database is not on one of Liberty's servers")?;
         let database = envfile::get(&env, "DB_DATABASE").unwrap_or_default();
-        let system = ["", "mysql", "information_schema", "performance_schema", "sys", "postgres", "template0", "template1"];
+        let system =
+            ["", "mysql", "information_schema", "performance_schema", "sys", "postgres", "template0", "template1"];
         if system.contains(&database.to_ascii_lowercase().as_str()) {
             bail!("DB_DATABASE does not name a project database");
         }
@@ -375,7 +381,8 @@ impl Stack {
                 // VACUUM INTO gives a consistent copy even while the app is writing.
                 let code = "$d = new PDO('sqlite:'.$argv[1]); $d->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); $d->exec('VACUUM INTO '.$d->quote($argv[2]));";
                 let series = site.php.as_deref().context("install PHP first")?;
-                run(self.php_in(series, &site.dir)?.args(["-r", code, "--"]).arg(database).arg(&file)).context("the snapshot failed")?;
+                run(self.php_in(series, &site.dir)?.args(["-r", code, "--"]).arg(database).arg(&file))
+                    .context("the snapshot failed")?;
             }
             Target::Server(engine, database) => self.dump(engine, database, &file)?,
         }
@@ -423,7 +430,10 @@ impl Stack {
         if snapshot.engine != target.engine() || snapshot.database != target.database() {
             bail!(
                 "this snapshot is of {} on {}, but .env now uses {} on {}",
-                snapshot.database, snapshot.engine, target.database(), target.engine()
+                snapshot.database,
+                snapshot.engine,
+                target.database(),
+                target.engine()
             );
         }
         let file = self.snapshot_folder(name).join(format!("{}.{}", snapshot.id, target.extension()));
@@ -512,7 +522,13 @@ impl Stack {
             if let Some(status) = child.try_wait()? {
                 break status;
             }
-            let reason = if cancelled() { "Stopped." } else if started.elapsed() > limit { "Stopped: it ran for too long." } else { "" };
+            let reason = if cancelled() {
+                "Stopped."
+            } else if started.elapsed() > limit {
+                "Stopped: it ran for too long."
+            } else {
+                ""
+            };
             if !reason.is_empty() {
                 stopped = reason;
                 kill_pid(child.id());
@@ -656,7 +672,10 @@ mod tests {
 
     #[test]
     fn typed_arguments_are_split_without_a_shell() {
-        assert_eq!(split_args(r#"make:model  Post --path="a b" '' & del"#).unwrap(), ["make:model", "Post", "--path=a b", "", "&", "del"]);
+        assert_eq!(
+            split_args(r#"make:model  Post --path="a b" '' & del"#).unwrap(),
+            ["make:model", "Post", "--path=a b", "", "&", "del"]
+        );
         assert!(split_args("x \"open").is_err());
         assert!(split_args("   ").unwrap().is_empty());
     }
