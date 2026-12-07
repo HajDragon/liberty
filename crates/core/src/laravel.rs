@@ -228,7 +228,8 @@ pub fn plan(env: &str, p: &Provides) -> Vec<Change> {
     }
 
     if let Some((url, key)) = &p.meilisearch {
-        let unset = value("SCOUT_DRIVER").is_empty();
+        // Scout falls back to Algolia, so an Algolia account means the project relies on that.
+        let unset = value("SCOUT_DRIVER").is_empty() && value("ALGOLIA_APP_ID").is_empty();
         let ours = (unset || uses_meilisearch(env)) && local_url(&value("MEILISEARCH_HOST"));
         want("SCOUT_DRIVER", Some("meilisearch".into()), ours);
         want("MEILISEARCH_HOST", Some(url.clone()), ours);
@@ -663,7 +664,9 @@ impl Stack {
                     (false, _) => "This project uses Redis, and it is not running.".into(),
                     (true, false) => format!("PHP {series} has no Redis extension switched on."),
                 };
-                add("redis", running("redis") && phpredis, "Redis", detail, Some("Set up"));
+                // Nothing to press when there is no extension build for this PHP.
+                let fixable = phpredis || self.extensions(&series).is_ok_and(|list| list.iter().any(|e| e.name == "redis"));
+                add("redis", running("redis") && phpredis, "Redis", detail, fixable.then_some("Set up"));
             }
             if uses_meilisearch(env) && local_url(&envfile::get(env, "MEILISEARCH_HOST").unwrap_or_default()) {
                 let up = running("meilisearch");
@@ -902,6 +905,9 @@ mod tests {
         let changes = plan(cloud, &all(None));
         assert!(changes.iter().filter(|c| c.key != "APP_URL").all(|c| !c.selected), "{changes:?}");
         assert!(changes.iter().filter(|c| c.key.contains("SECRET") || c.key == "MEILISEARCH_KEY").all(|c| c.secret));
+        let algolia = plan("ALGOLIA_APP_ID=abc
+", &all(None));
+        assert!(algolia.iter().filter(|c| c.key.starts_with("SCOUT") || c.key.starts_with("MEILI")).all(|c| !c.selected));
     }
 
     #[test]

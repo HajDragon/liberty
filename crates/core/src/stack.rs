@@ -320,11 +320,12 @@ impl Stack {
             }
             "redis" => {
                 // The data folder is the working folder: this build mangles Windows paths in --dir.
-                launch.cwd = config::data_dir(root, id, &version);
+                // One folder for every version, so an update does not seem to empty it. Same for RustFS.
+                launch.cwd = root.data().join(id);
                 let port = port.to_string();
                 // Its own log file, relative for the same reason; output sent to a pipe stays buffered.
                 launch.log = root.logs().join("redis.log");
-                let args = ["--bind", "127.0.0.1", "--port", &port, "--logfile", "../../../logs/redis.log"];
+                let args = ["--bind", "127.0.0.1", "--port", &port, "--logfile", "../../logs/redis.log"];
                 launch.processes.push((s.port(id), Cmd::new(dir.join("redis-server.exe"), &args)));
                 // A proper shutdown saves the data first.
                 launch.stop = Some(Cmd::new(dir.join("redis-cli.exe"), &["-h", "127.0.0.1", "-p", &port, "shutdown"]));
@@ -347,7 +348,7 @@ impl Stack {
                 launch.cwd = data;
             }
             "rustfs" => {
-                let data = config::data_dir(root, id, &version);
+                let data = root.data().join(id);
                 let mut cmd = Cmd::new(dir.join("rustfs.exe"), &[&slashes(&data.join("files"))]);
                 cmd.env = vec![
                     ("RUSTFS_ADDRESS".into(), format!("127.0.0.1:{port}")),
@@ -390,8 +391,9 @@ impl Stack {
                 self.init_postgres(&version, &conf)?;
             }
             "mailpit" => {}
-            "redis" | "meilisearch" => fs::create_dir_all(config::data_dir(root, id, &version))?,
-            "rustfs" => fs::create_dir_all(config::data_dir(root, id, &version).join("files"))?,
+            "redis" => fs::create_dir_all(root.data().join(id))?,
+            "meilisearch" => fs::create_dir_all(config::data_dir(root, id, &version))?,
+            "rustfs" => fs::create_dir_all(root.data().join(id).join("files"))?,
             _ => {
                 let series = id.strip_prefix("php:").context("unknown service")?;
                 let ini = root.generated().join("php").join(series).join("php.ini");

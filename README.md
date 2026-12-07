@@ -45,7 +45,8 @@ Each project also has these tabs:
 RustFS (S3 storage), all reachable from this PC only. The `.env` card then
 connects the project; moving cache, sessions, queue or files to them is offered
 but left unticked. Redis on Windows is a community build. PHP 8.6 has no Redis
-extension yet.
+extension yet. A Meilisearch update starts with an empty index: run
+`php artisan scout:import` again.
 
 ## Build
 
