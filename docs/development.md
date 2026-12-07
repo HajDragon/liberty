@@ -16,6 +16,11 @@ interface dev server (`pnpm --dir ui dev`).
     cargo test --workspace
     pnpm --dir ui check
 
+GitHub runs these on every push and pull request (`.github/workflows/ci.yml`), plus:
+
+    cargo fmt --all --check
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+
 The tests that run real servers download them into a folder you choose:
 
     $env:LIBERTY_TEST_ROOT = "C:\path\to\scratch"
