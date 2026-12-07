@@ -225,6 +225,13 @@ fn site_conf(root: &Root, s: &Settings, v: &BTreeMap<String, String>, nginx_dir:
         out += &php_location(nginx_dir, series, v)?;
     }
     out += "    location ~ /\\.(?!well-known) { deny all; }\n";
+    if let Some((key, port)) = site.laravel.then(|| crate::laravel::reverb_route(&site.dir)).flatten() {
+        out += &format!(
+            "    location = /app/{key} {{\n        proxy_pass http://127.0.0.1:{port};\n        proxy_http_version 1.1;\n        \
+             proxy_set_header Host $host;\n        proxy_set_header Upgrade $http_upgrade;\n        \
+             proxy_set_header Connection \"upgrade\";\n        proxy_read_timeout 3600s;\n    }}\n"
+        );
+    }
     for line in cfg.extra.lines() {
         out += &format!("    {line}\n");
     }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { api } from '../lib/api';
   import { act, app, ask, go, toast } from '../lib/state.svelte';
   import Modal from '../lib/Modal.svelte';
@@ -7,8 +8,10 @@
   type Check = { id: string; ok: boolean; title: string; detail: string; fix: string | null };
   type Change = { key: string; from: string | null; to: string | null; secret: boolean; selected: boolean };
 
+  type Process = { kind: string; label: string; command: string; state: string; message: string; url: string | null };
+
   // Repairs "Set up project" may run by itself, in this order.
-  const AUTO = ['php', 'composer', 'extensions', 'env', 'install', 'key', 'start_db', 'database', 'link', 'config_clear'];
+  const AUTO = ['php', 'composer', 'extensions', 'env', 'install', 'key', 'start_db', 'database', 'link', 'config_clear', 'node', 'npm', 'assets'];
   const DATABASES = [['sqlite', 'SQLite'], ['mysql', 'MySQL'], ['mariadb', 'MariaDB'], ['pgsql', 'PostgreSQL']];
 
   const projects = $derived(app.overview!.sites.filter((s) => s.laravel).map((s) => s.name));
@@ -19,6 +22,8 @@
   let target = $state<string | null>(null);
   let step = $state('');
   let migrations = $state<string | null>(null);
+  let processes = $state<Process[]>([]);
+  let output = $state<{ kind: string; label: string; text: string } | null>(null);
 
   const busy = $derived(!!app.busy.laravel);
   const fixable = $derived(checks.some((c) => c.fix && [...AUTO, 'web'].includes(c.id)));
@@ -34,9 +39,46 @@
     project = null;
     checks = [];
     changes = [];
+    processes = [];
     target = null;
     if (current) load(current);
   });
+
+  async function loadProcesses(of = name) {
+    try {
+      const list = await api<Process[]>('app_processes', { name: of });
+      if (of === name) processes = list;
+      if (output) output.text = await api('app_log', { name: of, id: output.kind });
+    } catch {
+      // The project just went away; the next full load reports it.
+    }
+  }
+  onMount(() => {
+    const timer = setInterval(() => current && document.visibilityState === 'visible' && loadProcesses(), 2000);
+    return () => clearInterval(timer);
+  });
+
+  async function run(start: boolean, list: Process[]) {
+    const of = name;
+    await act('process', async () => {
+      const failed: string[] = [];
+      for (const p of list) {
+        // One that cannot start must not keep the others from starting.
+        await api(start ? 'app_start' : 'app_stop', { name: of, id: p.kind }).catch((e) => failed.push(`${p.label}: ${e}`));
+        await loadProcesses(of);
+      }
+      if (failed.length) throw failed.join('\n');
+    });
+    load();
+  }
+
+  async function showOutput(p: Process) {
+    try {
+      output = { kind: p.kind, label: p.label, text: await api('app_log', { name, id: p.kind }) };
+    } catch (e) {
+      toast(String(e), true);
+    }
+  }
 
   async function load(of = name) {
     try {
@@ -44,6 +86,7 @@
       const plan = h.some((c) => c.id === 'env' && c.ok) && !p.production ? await api<Change[]>('env_plan', { name: of, database: target }) : [];
       if (of !== name) return;
       [project, checks, changes] = [p, h, plan];
+      await loadProcesses(of);
     } catch (e) {
       toast(String(e), true);
     }
@@ -63,7 +106,7 @@
   }
 
   const confirmCode = (title: string) =>
-    ask({ title, body: "This runs the project's own Composer and Artisan scripts. Only continue with code you trust.", confirm: 'Continue' });
+    ask({ title, body: "This runs the project's own Composer, Artisan and npm scripts. Only continue with code you trust.", confirm: 'Continue' });
 
   async function fix(check: Check) {
     const of = name;
@@ -217,6 +260,37 @@
       </ul>
     </section>
 
+    {#if checks.some((c) => c.id === 'install' && c.ok)}
+      <section class="glass card col">
+        <div class="row between">
+          <h2>Processes</h2>
+          <div class="row">
+            <button disabled={app.busy.process || processes.every((p) => p.state === 'running')} onclick={() => run(true, processes)}>Start all</button>
+            <button disabled={app.busy.process || !processes.some((p) => p.state === 'running')} onclick={() => run(false, processes)}>Stop all</button>
+          </div>
+        </div>
+        <ul>
+          {#each processes as p (p.kind)}
+            <li>
+              <span class={p.state === 'running' ? 'ok' : p.state === 'failed' ? 'warn' : 'muted'} aria-label={p.state}>{p.state === 'failed' ? '!' : '●'}</span>
+              <span class="grow">
+                <b>{p.label}</b> <span class="muted small">{p.state}</span><br />
+                <span class="mono muted small">{p.url ?? p.command}</span>
+                {#if p.state === 'failed'}<br /><span class="warn small message">{p.message}</span>{/if}
+              </span>
+              <button class="tiny" onclick={() => showOutput(p)}>Output</button>
+              {#if p.state === 'running'}
+                <button class="tiny" disabled={app.busy.process} onclick={() => run(false, [p])}>Stop</button>
+              {:else}
+                <button class="tiny" disabled={app.busy.process} onclick={() => run(true, [p])}>Start</button>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+        <span class="muted small">They stop when Liberty quits. The queue picks up code changes by itself.</span>
+      </section>
+    {/if}
+
     {#if checks.some((c) => c.id === 'env' && c.ok) && !project.production}
       <section class="glass card col" id="env">
         <div class="row between">
@@ -254,6 +328,12 @@
   {/if}
 </div>
 
+{#if output}
+  <Modal title="{output.label} output" wide onclose={() => (output = null)}>
+    <pre class="glass card">{output.text.trim() || 'Nothing yet.'}</pre>
+  </Modal>
+{/if}
+
 {#if migrations !== null}
   <Modal title="Migrations in {name}" wide onclose={() => (migrations = null)}>
     <div class="col">
@@ -272,5 +352,6 @@
   li { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--stroke); }
   li:last-child { border-bottom: 0; }
   li > span:first-child { width: 16px; text-align: center; font-weight: 700; }
-  pre { max-height: 55vh; overflow: auto; margin: 0; }
+  pre { max-height: 55vh; overflow: auto; margin: 0; white-space: pre-wrap; }
+  .message { white-space: pre-wrap; }
 </style>

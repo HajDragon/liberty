@@ -68,6 +68,12 @@ impl Stack {
             changes: Mutex::new(()),
         };
         stack.adopt();
+        // Dev servers die with the app, but after a crash their marker file remains.
+        for site in stack.sites().into_iter().filter(|s| s.laravel) {
+            if crate::processes::stale_hot(&site.dir) {
+                let _ = fs::remove_file(site.dir.join("public/hot"));
+            }
+        }
         Ok(stack)
     }
 
@@ -225,6 +231,7 @@ impl Stack {
             pid_file: None,
             stop: None,
             careful: false,
+            cleanup: None,
         };
         if let Some(series) = id.strip_prefix("php:") {
             let dir = root.version_dir("php", &version);
@@ -443,6 +450,12 @@ impl Stack {
 
     pub fn stop_all(&self) -> Vec<String> {
         let mut errors = Vec::new();
+        // Project processes too, so nothing keeps running against a stopped database.
+        for id in self.services.ids().into_iter().filter(|id| id.starts_with("app:")) {
+            if let Err(e) = self.services.stop(&id, false) {
+                errors.push(format!("{id}: {e:#}"));
+            }
+        }
         for id in self.service_ids() {
             if let Err(e) = self.stop(&id, false) {
                 errors.push(format!("{}: {e:#}", label(&id)));

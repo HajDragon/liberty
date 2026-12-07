@@ -108,7 +108,7 @@ impl App {
                     })
                     .collect();
                 // Versions the user dropped into bin/ by hand.
-                for service in ["nginx", "php", "mysql", "mariadb", "postgres", "mailpit", "composer"] {
+                for service in ["nginx", "php", "mysql", "mariadb", "postgres", "mailpit", "composer", "node"] {
                     for version in catalog::installed(&stack.root, service) {
                         if !rows.iter().any(|r| r["service"] == service && r["version"] == version.as_str()) {
                             rows.push(json!({ "service": service, "version": version, "size_mb": 0,
@@ -260,6 +260,10 @@ impl App {
                 json!(stack.env_apply(&name()?, database.as_deref(), &arg::<Vec<String>>(a, "keys")?)?)
             }
             "migration_status" => json!(stack.migration_status(&name()?)?),
+            "app_processes" => json!(stack.app_processes(&name()?)?),
+            "app_start" => json!(stack.app_start(&name()?, &id()?)?),
+            "app_stop" => json!(stack.app_stop(&name()?, &id()?)?),
+            "app_log" => json!(stack.app_log(&name()?, &id()?)?),
             "sync_hosts" => json!(stack.sync_hosts(&self.helper)?),
             "ca_status" => json!({ "trusted": certs::is_trusted(), "path": certs::ca_cert_path(&stack.root) }),
             "trust_ca" => json!(stack.trust_ca()?),
@@ -309,6 +313,9 @@ impl App {
                             if let Ok(bin) = stack.tool(db, "bin") {
                                 front.push(bin);
                             }
+                        }
+                        if let Some(node) = stack.node().and_then(|n| n.parent().map(PathBuf::from)) {
+                            front.push(node);
                         }
                         let php = series.map(|series| stack.php_env(&series)).transpose()?;
                         let (rest, vars) = match php {

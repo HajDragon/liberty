@@ -8,6 +8,7 @@ pub mod envfile;
 pub mod hosts;
 pub mod laravel;
 pub mod php;
+pub mod processes;
 pub mod projects;
 pub mod services;
 pub mod settings;

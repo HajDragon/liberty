@@ -6,7 +6,7 @@
 
   type Package = { service: string; version: string; size_mb: number; note: string; installed: boolean; listed: boolean };
 
-  const names: Record<string, string> = { nginx: 'Nginx', php: 'PHP', mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', mailpit: 'Mailpit', composer: 'Composer' };
+  const names: Record<string, string> = { nginx: 'Nginx', php: 'PHP', mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', mailpit: 'Mailpit', composer: 'Composer', node: 'Node' };
   let packages = $state<Package[]>([]);
   let active = $state<Record<string, string>>({});
   const services = $derived(
@@ -70,7 +70,7 @@
                 {#if installing[key]}
                   <span class="small muted">{Math.round((downloads[key] ?? 0) * 100)}%</span>
                 {:else if p.installed}
-                  {#if !inUse(p) && service !== 'composer'}<button class="tiny" onclick={() => use(p)}>Use</button>{/if}
+                  {#if !inUse(p) && service !== 'composer' && service !== 'node'}<button class="tiny" onclick={() => use(p)}>Use</button>{/if}
                   <button class="tiny danger" onclick={() => remove(p)}>Remove</button>
                 {:else}
                   <button class="tiny primary" onclick={() => add(p)}>Install · {p.size_mb} MB</button>

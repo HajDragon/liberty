@@ -16,5 +16,6 @@
   {"service": "postgres", "version": "17.12-3", "url": "https://get.enterprisedb.com/postgresql/postgresql-17.12-3-windows-x64-binaries.zip", "sha256": "6ae2465747d38647b156ad2465b16a3e463e88e4b22bd8e154333144c7b04ef4", "size_mb": 372, "note": ""},
   {"service": "mailpit", "version": "1.34.1", "url": "https://github.com/axllent/mailpit/releases/download/v1.34.1/mailpit-windows-amd64.zip", "sha256": "6a562cb4d37d5806fa024e0614de7513e0b132934d47bd9b249bed1ff31eced3", "size_mb": 11, "note": ""},
   {"service": "composer", "version": "2.11.3", "url": "https://getcomposer.org/download/2.11.3/composer.phar", "sha256": "04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec", "size_mb": 3, "note": ""},
+  {"service": "node", "version": "26.14.0", "url": "https://nodejs.org/dist/v26.14.0/node-v26.14.0-win-x64.zip", "sha256": "3a86e25cddbf8d669289f91130c59ba6b0d4a0f4726a5a1d85f26ea50806920c", "size_mb": 39, "note": "Only needed if Node is not already on this PC."},
   {"service": "wordpress", "version": "7.1.5", "url": "https://wordpress.org/wordpress-7.1.5.zip", "sha256": "cd44160a3fcce179fe170331132fcfc05e84e2f9284e2aad38df2aea6edaeab1", "size_mb": 28, "note": "Checksum recorded by Liberty; the vendor publishes no SHA-256."}
 ]

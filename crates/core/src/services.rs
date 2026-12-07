@@ -50,7 +50,7 @@ impl Cmd {
 
 #[derive(Clone, Debug)]
 pub struct Launch {
-    /// One process per entry, each expected to listen on its port.
+    /// One process per entry, each expected to listen on its port (0: none).
     pub processes: Vec<(u16, Cmd)>,
     pub cwd: PathBuf,
     pub log: PathBuf,
@@ -63,6 +63,8 @@ pub struct Launch {
     pub stop: Option<Cmd>,
     /// Never force-kill without being told to: data could be damaged.
     pub careful: bool,
+    /// File the process leaves behind if it is killed.
+    pub cleanup: Option<PathBuf>,
 }
 
 struct Job(HANDLE);
@@ -168,6 +170,10 @@ impl Supervisor {
         self.root.run().join(format!("{}.liberty", id.replace(':', "-")))
     }
 
+    pub fn ids(&self) -> Vec<String> {
+        self.lock().keys().cloned().collect()
+    }
+
     pub fn state(&self, id: &str) -> (State, String, Option<u32>) {
         match self.lock().get(id) {
             Some(p) => (
@@ -247,7 +253,7 @@ impl Supervisor {
 
     fn launch_now(&self, launch: &Launch) -> Result<Proc> {
         for (port, _) in &launch.processes {
-            if !port_free(*port) {
+            if *port != 0 && !port_free(*port) {
                 bail!("port {port} is already used by {}", port_owner(*port));
             }
         }
@@ -261,6 +267,7 @@ impl Supervisor {
             let _ = started_at;
             tail(&text, 15)
         };
+        remove_leftover(launch);
         let mut proc = Proc::new(State::Running);
         if launch.kill_with_app {
             proc.job = kill_on_close_job();
@@ -277,7 +284,8 @@ impl Supervisor {
                 proc.children.push((i, spawn(launch, i, proc.job.as_ref())?));
             }
         }
-        let deadline = Instant::now() + Duration::from_secs(90);
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(90);
         loop {
             let exited = proc
                 .children
@@ -285,9 +293,12 @@ impl Supervisor {
                 .any(|(_, c)| !matches!(c.try_wait(), Ok(None)));
             if exited {
                 kill_all(&mut proc);
+                remove_leftover(launch);
                 bail!("the server stopped while starting.\n{}", recent());
             }
-            if launch.processes.iter().all(|(port, _)| port_open(*port)) {
+            // Without a port, surviving the first moment counts as started.
+            let ready = |port: u16| if port == 0 { started.elapsed() > Duration::from_millis(1500) } else { port_open(port) };
+            if launch.processes.iter().all(|(port, _)| ready(*port)) {
                 break;
             }
             if Instant::now() > deadline {
@@ -353,7 +364,8 @@ impl Supervisor {
                     _ => continue,
                 };
                 // PHP workers exit cleanly after serving their quota of requests.
-                if !status.success() {
+                // A portless program has no reason to exit, so any exit counts.
+                if !status.success() || launch.processes[proc.children[slot].0].0 == 0 {
                     proc.crashes.retain(|t| t.elapsed() < Duration::from_secs(60));
                     proc.crashes.push(Instant::now());
                 }
@@ -363,6 +375,7 @@ impl Supervisor {
                     break;
                 }
                 let index = proc.children[slot].0;
+                remove_leftover(&launch);
                 match spawn(&launch, index, proc.job.as_ref()) {
                     Ok(child) => proc.children[slot].1 = child,
                     Err(e) => {
@@ -387,6 +400,15 @@ fn kill_all(proc: &mut Proc) {
     // Closing the job takes down grandchildren such as Nginx workers.
     proc.job = None;
     proc.children.clear();
+    if let Some(launch) = &proc.launch {
+        remove_leftover(launch);
+    }
+}
+
+fn remove_leftover(launch: &Launch) {
+    if let Some(file) = &launch.cleanup {
+        let _ = fs::remove_file(file);
+    }
 }
 
 fn alive(proc: &mut Proc) -> bool {

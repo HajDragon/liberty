@@ -22,6 +22,11 @@ project** gets a fresh clone running, and the `.env` card shows every change
 before writing it (the old file is kept in `backups\env`). Liberty never changes
 a project whose `APP_ENV` is `production`.
 
+**Processes** runs Vite, the queue, the scheduler and Reverb for each project;
+they stop with Liberty. Vite uses the site's certificate (no `vite.config.js`
+edits) and needs `name.test` in the hosts file. Node on your PC is used; without
+one, install it on the Packages screen. `.nvmrc` is not read.
+
 ## Build
 
     pnpm --dir ui install

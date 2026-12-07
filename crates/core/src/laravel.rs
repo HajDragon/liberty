@@ -2,6 +2,7 @@
 
 use crate::{
     catalog, certs, config, envfile, hosts,
+    processes::stale_hot,
     services::State,
     sites::SiteInfo,
     util::{command, run, stamp, write_atomic},
@@ -10,6 +11,7 @@ use crate::{
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
     fs,
@@ -66,6 +68,39 @@ pub struct Provides<'a> {
     pub mail: bool,
     /// Driver the user asked to switch to; `None` keeps the one in .env.
     pub switch: Option<&'a str>,
+    pub reverb: Option<Reverb>,
+}
+
+/// Set for projects with Laravel Reverb installed.
+pub struct Reverb {
+    /// Where Reverb itself listens.
+    pub port: u16,
+    /// What the browser connects to, through Nginx.
+    pub public: (u16, &'static str),
+    /// Used only when .env has none.
+    pub id: String,
+    pub key: String,
+    pub secret: String,
+}
+
+pub fn reverb_port(env: &str) -> u16 {
+    envfile::get(env, "REVERB_SERVER_PORT").and_then(|p| p.parse().ok()).unwrap_or(8080)
+}
+
+pub fn requires(dir: &Path, package: &str) -> bool {
+    let composer = json(&dir.join("composer.json"));
+    ["require", "require-dev"].iter().any(|k| !composer[k][package].is_null())
+}
+
+/// App key and port Nginx should pass WebSocket connections to.
+pub fn reverb_route(dir: &Path) -> Option<(String, u16)> {
+    if !requires(dir, "laravel/reverb") {
+        return None;
+    }
+    let env = fs::read_to_string(dir.join(".env")).ok()?;
+    let key = envfile::get(&env, "REVERB_APP_KEY")?;
+    // It goes into the Nginx config, so nothing but letters and digits.
+    (!key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric())).then(|| (key, reverb_port(&env)))
 }
 
 fn local(host: &str) -> bool {
@@ -92,7 +127,7 @@ pub fn plan(env: &str, p: &Provides) -> Vec<Change> {
     let mut want = |key: &str, to: Option<String>, selected: bool| {
         let from = get(key);
         if from != to {
-            out.push(Change { key: key.into(), from, to, secret: key.ends_with("PASSWORD"), selected });
+            out.push(Change { key: key.into(), from, to, secret: key.ends_with("PASSWORD") || key.ends_with("SECRET"), selected });
         }
     };
 
@@ -138,6 +173,28 @@ pub fn plan(env: &str, p: &Provides) -> Vec<Change> {
         if get("DB_URL").is_some_and(|u| !u.is_empty()) {
             want("DB_URL", None, ours);
         }
+    }
+
+    if let Some(r) = &p.reverb {
+        // PHP talks to Reverb directly; only the browser goes through Nginx and TLS.
+        let host = value("REVERB_HOST");
+        let ours = local(&host) || host.starts_with("${") || host == p.host;
+        for (key, new) in [("REVERB_APP_ID", &r.id), ("REVERB_APP_KEY", &r.key), ("REVERB_APP_SECRET", &r.secret)] {
+            if value(key).is_empty() {
+                want(key, Some(new.clone()), true);
+            }
+        }
+        want("REVERB_HOST", Some("127.0.0.1".into()), ours);
+        want("REVERB_PORT", Some(r.port.to_string()), ours);
+        want("REVERB_SCHEME", Some("http".into()), ours);
+        want("REVERB_SERVER_PORT", Some(r.port.to_string()), ours);
+        if get("VITE_REVERB_APP_KEY").is_none() {
+            let key = value("REVERB_APP_KEY");
+            want("VITE_REVERB_APP_KEY", Some(if key.is_empty() { r.key.clone() } else { key }), true);
+        }
+        want("VITE_REVERB_HOST", Some(p.host.clone()), ours);
+        want("VITE_REVERB_PORT", Some(r.public.0.to_string()), ours);
+        want("VITE_REVERB_SCHEME", Some(r.public.1.into()), ours);
     }
 
     if p.mail {
@@ -248,7 +305,7 @@ impl Stack {
         Ok(cmd)
     }
 
-    fn site(&self, name: &str) -> Result<SiteInfo> {
+    pub(crate) fn site(&self, name: &str) -> Result<SiteInfo> {
         let site = self.sites().into_iter().find(|s| s.name == name).context("no such site")?;
         if !is_project(&site.dir) {
             bail!("{name} is not a Laravel project");
@@ -372,6 +429,7 @@ impl Stack {
             Some(engine) if switch.is_some() => bail!("{engine} is not installed (Packages screen)"),
             _ => None,
         };
+        let reverb = requires(&site.dir, "laravel/reverb").then(|| self.reverb(&site, &env)).transpose()?;
         Ok(plan(
             &env,
             &Provides {
@@ -382,8 +440,27 @@ impl Stack {
                 new_database: database_name(&site.name),
                 mail: self.settings().mailpit.enabled && self.version("mailpit").is_some(),
                 switch,
+                reverb,
             },
         ))
+    }
+
+    fn reverb(&self, site: &SiteInfo, env: &str) -> Result<Reverb> {
+        // The same values every time for this install, so the preview matches what is written.
+        certs::site_cert(&self.root, &site.name)?;
+        let seed = fs::read(self.root.certs().join("liberty-ca.key.dpapi"))?;
+        let derive = |label: &str| {
+            let hash = Sha256::digest([seed.as_slice(), site.name.as_bytes(), label.as_bytes()].concat());
+            hash.iter().take(10).map(|b| format!("{b:02x}")).collect::<String>()
+        };
+        // Each Reverb project gets its own port unless .env already names one.
+        let others: Vec<String> = self.sites().into_iter().filter(|s| requires(&s.dir, "laravel/reverb")).map(|s| s.name).collect();
+        let position = others.iter().position(|n| *n == site.name).unwrap_or(0) as u16;
+        let port = envfile::get(env, "REVERB_SERVER_PORT").and_then(|p| p.parse().ok()).unwrap_or(8080 + position);
+        let s = self.settings();
+        let public = if site.https { (s.https_port, "https") } else { (s.nginx.port, "http") };
+        let id = u32::from_str_radix(&derive("id")[..6], 16).unwrap_or(1000).to_string();
+        Ok(Reverb { port, public, id, key: derive("key"), secret: derive("secret") })
     }
 
     /// Write the chosen keys. The previous file is copied to backups/env first.
@@ -410,7 +487,12 @@ impl Stack {
             backup = folder.join(format!("{name}-{}-{n}.env", stamp()));
         }
         write_atomic(&backup, &before)?;
-        write_atomic(&file, after)
+        write_atomic(&file, after)?;
+        // The WebSocket route in Nginx follows the key and port in .env.
+        if requires(&self.site(name)?.dir, "laravel/reverb") {
+            self.refresh_sites()?;
+        }
+        Ok(())
     }
 
     /// Point a freshly created project at its own address.
@@ -531,8 +613,18 @@ impl Stack {
         if dir.join("bootstrap/cache/config.php").exists() {
             add("config_clear", false, "Cached config", "Changes to .env have no effect while the config is cached.".into(), vendor.then_some("Clear"));
         }
-        if dir.join("package.json").exists() && !dir.join("node_modules").is_dir() {
-            add("node", false, "JavaScript packages", "Run npm install in the terminal. Liberty does not manage Node yet.".into(), None);
+        if dir.join("package.json").exists() {
+            let installed = dir.join("node_modules").is_dir();
+            if self.node().is_none() {
+                add("node", false, "Node", "Node is not on this PC.".into(), Some("Install"));
+            }
+            let detail = if installed { "Installed." } else { "node_modules/ is missing." };
+            add("npm", installed, "JavaScript packages", detail.into(), self.node().is_some().then_some("npm install"));
+            if stale_hot(dir) {
+                add("hot", false, "Leftover dev server file", "public/hot points at a Vite server that is not running.".into(), Some("Remove"));
+            } else if installed && !dir.join("public/build/manifest.json").exists() && !dir.join("public/hot").exists() {
+                add("assets", false, "Front-end assets", "Not built, and Vite is not running.".into(), Some("Build"));
+            }
         }
         if !composer["require"]["laravel/horizon"].is_null() {
             add("horizon", false, "Horizon", "Horizon cannot run on Windows. Use queue:work here.".into(), None);
@@ -625,6 +717,17 @@ impl Stack {
                 }
                 artisan(&["migrate"])?;
             }
+            "node" => {
+                let package = catalog::packages().into_iter().find(|p| p.service == "node").context("Node is not in the download list")?;
+                catalog::install(&self.root, &package, &|_, _| {})?;
+            }
+            "npm" => self.npm(&site, &["install", "--no-audit", "--no-fund"])?,
+            "assets" => self.npm(&site, &["run", "build"])?,
+            "hot" => {
+                if stale_hot(&dir) {
+                    fs::remove_file(dir.join("public/hot"))?;
+                }
+            }
             "link" => artisan(&["storage:link"])?,
             "config_clear" => artisan(&["config:clear"])?,
             "web" => {
@@ -656,6 +759,7 @@ mod tests {
             new_database: "shop".into(),
             mail: true,
             switch,
+            reverb: None,
         }
     }
 

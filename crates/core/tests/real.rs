@@ -326,3 +326,107 @@ fn laravel_project_is_created_checked_and_moved_to_mysql() {
     let _ = stack.stop_all();
     result.unwrap();
 }
+
+fn wait_for(what: &str, seconds: u64, mut done: impl FnMut() -> bool) {
+    for _ in 0..seconds * 4 {
+        if done() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+/// LIBERTY_TEST_SITE names a site whose <name>.test already resolves, to cover Vite over HTTPS.
+#[test]
+#[ignore]
+fn laravel_processes_run_and_clean_up() {
+    let name = std::env::var("LIBERTY_TEST_SITE").unwrap_or_else(|_| "processes-app".into());
+    let host = format!("{name}.test");
+    let secure = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), 443)).is_ok();
+    let stack = open();
+    install(&stack, "nginx", "1.30.8");
+    install(&stack, "php", "8.5.13");
+    let dir = stack.root.www().join(&name);
+    if !dir.exists() {
+        stack.create_project(&name, "laravel").unwrap();
+        let env = stack.php_env("8.5").unwrap();
+        let composer = stack.root.bin().join("composer/2.11.3/composer.phar");
+        util::run(util::command(&env.exe).arg(composer).args(["require", "--no-interaction", "laravel/reverb"]).envs(env.vars).current_dir(&dir)).unwrap();
+        stack.fix(&name, "npm").unwrap();
+    }
+    stack.save_site(&name, Site { https: secure, ..Site::default() }).unwrap();
+    let keys: Vec<String> = stack.env_plan(&name, None).unwrap().into_iter().filter(|c| c.selected).map(|c| c.key).collect();
+    stack.env_apply(&name, None, &keys).unwrap();
+    assert!(stack.env_plan(&name, None).unwrap().is_empty(), "sync must settle");
+    let env = fs::read_to_string(dir.join(".env")).unwrap();
+    let key = envfile::get(&env, "REVERB_APP_KEY").unwrap();
+    let kinds: Vec<_> = stack.app_processes(&name).unwrap().into_iter().map(|p| p.kind).collect();
+    assert_eq!(kinds, ["vite", "queue", "schedule", "reverb"]);
+    let ca = liberty_core::certs::ca_cert_path(&stack.root).display().to_string();
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // The queue runs a job that was dispatched by another process.
+        let proof = dir.join("storage/proof.txt");
+        let _ = fs::remove_file(&proof);
+        stack.app_start(&name, "queue").unwrap();
+        let php = stack.php_env("8.5").unwrap();
+        fs::create_dir_all(dir.join("app/Jobs")).unwrap();
+        fs::write(
+            dir.join("app/Jobs/Proof.php"),
+            r"<?php
+namespace App\Jobs;
+class Proof implements \Illuminate\Contracts\Queue\ShouldQueue {
+    use \Illuminate\Foundation\Queue\Queueable;
+    public function handle() { file_put_contents(storage_path('proof.txt'), 'ran'); }
+}
+",
+        )
+        .unwrap();
+        util::run(util::command(&php.exe).args(["artisan", "tinker", "--execute", r"App\Jobs\Proof::dispatch();"]).envs(php.vars).current_dir(&dir)).unwrap();
+        wait_for("the queued job", 40, || proof.exists());
+
+        stack.app_start(&name, "schedule").unwrap();
+
+        // A WebSocket reaches Reverb through Nginx.
+        stack.app_start(&name, "reverb").unwrap();
+        stack.start("nginx").unwrap();
+        let (scheme, port) = if secure { ("https", 18443) } else { ("http", 18080) };
+        let resolve = format!("{host}:{port}:127.0.0.1");
+        let url = format!("{scheme}://{host}:{port}/app/{key}?protocol=7");
+        let said = curl(&[
+            "--http1.1", "--max-time", "4", "--ssl-revoke-best-effort", "--cacert", &ca, "--resolve", &resolve,
+            "-H", "Connection: Upgrade", "-H", "Upgrade: websocket", "-H", "Sec-WebSocket-Version: 13",
+            "-H", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", &url,
+        ]);
+        assert!(said.contains("pusher:connection_established"), "{said}");
+
+        // Vite serves with Liberty's certificate, without any change to vite.config.js.
+        stack.app_start(&name, "vite").unwrap();
+        let hot = dir.join("public/hot");
+        wait_for("public/hot", 40, || hot.exists());
+        let at = fs::read_to_string(&hot).unwrap().trim().to_string();
+        let vite_port: u16 = at.rsplit(':').next().unwrap().parse().unwrap();
+        if secure {
+            assert_eq!(at, format!("https://{host}:{vite_port}"));
+            let resolve = format!("{host}:{vite_port}:127.0.0.1");
+            let client = curl(&["--ssl-revoke-best-effort", "--cacert", &ca, "--resolve", &resolve, &format!("{at}/@vite/client")]);
+            assert!(client.contains("HMR") || client.contains("hmr"), "{client:.300}");
+        }
+        let states = stack.app_processes(&name).unwrap();
+        assert!(states.iter().all(|p| p.state == liberty_core::services::State::Running), "{:?}", states.iter().map(|p| (p.kind, p.state, p.message.clone())).collect::<Vec<_>>());
+
+        assert!(stack.stop_all().is_empty());
+        assert!(!hot.exists(), "public/hot must not outlive Vite");
+        wait_for("Vite to be gone", 10, || !util::port_open(vite_port));
+
+        fs::write(dir.join(".env"), envfile::set(&env, "APP_ENV", Some("production"))).unwrap();
+        assert!(stack.app_start(&name, "queue").is_err());
+    }));
+    let _ = stack.stop_all();
+    fs::write(dir.join(".env"), &env).unwrap();
+    for kind in ["queue", "schedule", "reverb", "vite"] {
+        println!("--- {kind}\n{}", util::tail(&stack.app_log(&name, kind).unwrap(), 12));
+    }
+    result.unwrap();
+}

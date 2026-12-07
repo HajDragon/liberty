@@ -50,6 +50,7 @@ pub fn main_exe(service: &str) -> &'static str {
         "postgres" => "bin/pg_ctl.exe",
         "mailpit" => "mailpit.exe",
         "composer" => "composer.phar",
+        "node" => "node.exe",
         _ => "missing",
     }
 }
