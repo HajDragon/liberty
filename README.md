@@ -133,5 +133,7 @@ removing packages, adding an extension file, the file pickers, and the app's
 - Xdebug and the Redis extension are the only downloadable ones.
 - No installer or automatic updates.
 
-Interface font: [Libron](https://github.com/nicoverbruggen/libron) by Nico
-Verbruggen, SIL Open Font License (`ui/public/fonts/LICENSE-Libron.txt`).
+## License
+
+[GPL-3.0-or-later](LICENSE). The font, photos and icons keep their own terms;
+see [NOTICE.md](NOTICE.md).

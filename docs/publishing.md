@@ -1,6 +1,7 @@
 # Publishing Liberty on GitHub: license, README, CI/CD
 
-Researched 7 December 2026. A plan only: nothing is published, pushed or licensed yet.
+Researched 7 December 2026. Nothing is published or pushed yet.
+**Decided: GPL-3.0-or-later** (`LICENSE` and `NOTICE.md` are in place).
 This is not legal advice.
 
 ## 1. Decide before anything goes public
