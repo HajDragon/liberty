@@ -19,14 +19,14 @@
 
   const pages = [
     ['dashboard', 'Dashboard', 'M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z'],
-    ['sites', 'Sites', 'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18'],
-    ['laravel', 'Laravel', 'M4 5l5 3v6l5 3 6-3.500V8l-5-3-5 3M4 5v10l10 5v-3M9 14l11-6'],
-    ['database', 'Database', 'M4 6c0-4 16-4 16 0s-16 4-16 0zM4 6v12c0 4 16 4 16 0V6M4 12c0 4 16 4 16 0'],
-    ['php', 'PHP', 'M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16'],
-    ['settings', 'Servers', 'M4 6h16M4 12h16M4 18h16M9 4v4M15 10v4M7 16v4'],
-    ['packages', 'Packages', 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9'],
-    ['logs', 'Logs', 'M6 3h9l4 4v14H6zM9 11h7M9 15h7M9 7h3'],
-    ['preferences', 'Preferences', 'M12 9a3 3 0 100 6 3 3 0 000-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2'],
+    ['sites', 'Sites', 'sites'],
+    ['laravel', 'Laravel', 'laravel'],
+    ['database', 'Database', 'database'],
+    ['php', 'PHP', 'php'],
+    ['settings', 'Servers', 'servers'],
+    ['packages', 'Packages', 'packages'],
+    ['logs', 'Logs', 'logs'],
+    ['preferences', 'Preferences', 'preferences'],
   ];
 
   let typed = $state('');
@@ -86,10 +86,27 @@
 
 <div class="shell">
   <nav class="glass" aria-label="Main">
-    <div class="brand"><img src="/icon.svg" alt="" width="30" height="30" /><span>Liberty</span></div>
+    <div class="brand">
+      {#if choice === 'white' || choice === 'black'}
+        <!-- The shapes of public/icon.svg, in the theme's own two colours. -->
+        <svg viewBox="0 0 512 512" width="30" height="30" aria-hidden="true">
+          <rect x="24" y="24" width="464" height="464" rx="120" style="fill:var(--text)" />
+          <g style="fill:var(--solid)">
+            <path d="M262 62c8 46 74 70 74 134 0 45-36 74-80 74s-80-29-80-74c0-34 20-56 38-74 2 22 10 36 24 42-8-46 2-76 24-102z" />
+            <rect x="152" y="292" width="208" height="42" rx="21" />
+            <rect x="174" y="348" width="164" height="42" rx="21" opacity=".8" />
+            <rect x="196" y="404" width="120" height="42" rx="21" opacity=".6" />
+          </g>
+        </svg>
+      {:else}<img src="/icon.svg" alt="" width="30" height="30" />{/if}
+      <span>Liberty</span>
+    </div>
     {#each pages as [id, label, path]}
       <button class="ghost" class:on={app.page === id} aria-current={app.page === id ? 'page' : undefined} aria-label={label} title={label} onclick={() => go(id)}>
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d={path} /></svg>
+        {#if id === 'dashboard'}
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d={path} /></svg>
+        {:else}<i class="icon" aria-hidden="true" style:mask-image={`url(/icons/${path}.svg)`}></i>
+        {/if}
         <span>{label}</span>
       </button>
     {/each}
@@ -155,6 +172,7 @@
   nav { display: flex; flex-direction: column; gap: 3px; padding: 14px 10px; min-height: 0; overflow: auto; }
   .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 14px; font-size: 19px; font-weight: 700; }
   nav button { justify-content: flex-start; gap: 11px; border-radius: 12px; min-height: 38px; flex: none; }
+  .icon { width: 20px; height: 20px; margin: 0 -1px; flex: none; background: currentColor; mask: center / contain no-repeat; }
   nav button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
   .status { display: flex; align-items: center; gap: 8px; padding: 0 10px; margin: 0; }
   .status i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
