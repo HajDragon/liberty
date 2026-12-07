@@ -280,9 +280,9 @@ fn laravel_project_is_created_checked_and_moved_to_mysql() {
     install(&stack, "nginx", "1.30.8");
     install(&stack, "php", "8.5.13");
     install(&stack, "mysql", "8.4.13");
-    let composer = catalog::packages().into_iter().find(|p| p.service == "composer").unwrap();
-    catalog::install(&stack.root, &composer, &|_, _| {}).unwrap();
     let dir = stack.root.www().join("shop-app");
+    // A database left by an earlier run would hide whether this one creates it.
+    let _ = fs::remove_dir_all(stack.root.data().join("mysql"));
     let _ = fs::remove_dir_all(&dir);
 
     // Command-line PHP reads Liberty's settings, so the drivers are there.

@@ -88,6 +88,11 @@
         tried.add(id);
         step = now.find((c) => c.id === id)!.title;
         await repair(of, id);
+        // A .env this run just made holds nothing of the user's yet.
+        if (id === 'env') {
+          const plan = await api<Change[]>('env_plan', { name: of, database: null });
+          await api('env_apply', { name: of, database: null, keys: plan.filter((c) => c.selected).map((c) => c.key) });
+        }
         now = await api<Check[]>('health', { name: of });
       }
       if (now.some((c) => c.id === 'database' && c.ok) && now.some((c) => c.id === 'install' && c.ok)) {

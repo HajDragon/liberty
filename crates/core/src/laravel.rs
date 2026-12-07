@@ -224,6 +224,15 @@ impl Stack {
         Some(self.root.version_dir("composer", &version).join("composer.phar"))
     }
 
+    /// Download Composer if there is none yet.
+    pub(crate) fn install_composer(&self) -> Result<()> {
+        if self.composer().is_none() {
+            let package = catalog::packages().into_iter().find(|p| p.service == "composer").context("Composer is not in the download list")?;
+            catalog::install(&self.root, &package, &|_, _| {})?;
+        }
+        Ok(())
+    }
+
     /// `php` in a project folder.
     pub(crate) fn php_in(&self, series: &str, dir: &Path) -> Result<Command> {
         let env = self.php_env(series)?;
@@ -572,10 +581,7 @@ impl Stack {
                     self.set_extension(&series, &extension, true)?;
                 }
             }
-            "composer" => {
-                let package = catalog::packages().into_iter().find(|p| p.service == "composer").context("Composer is not in the download list")?;
-                catalog::install(&self.root, &package, &|_, _| {})?;
-            }
+            "composer" => self.install_composer()?,
             "install" => {
                 run(self.composer_in(&series, &dir)?.args(["install", "--no-interaction"]))?;
             }

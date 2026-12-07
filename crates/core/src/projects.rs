@@ -42,6 +42,7 @@ impl Stack {
 
     fn composer_create(&self, name: &str, package: &str) -> Result<()> {
         let series = self.php_list().into_iter().find(|p| p.default).context("install PHP first")?.series;
+        self.install_composer()?;
         // Laravel starts on SQLite and migrates while being created.
         for extension in ["pdo_sqlite", "sqlite3"] {
             self.set_extension(&series, extension, true)?;
