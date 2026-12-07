@@ -57,7 +57,8 @@ Size: **S** small, **M** medium, **L** large.
 How it should behave:
 
 - Liberty owns only **connection keys**: `APP_URL`, `DB_*`, `MAIL_*`, `REDIS_*`,
-  `REVERB_*`, `AWS_*` (local storage), `MEILISEARCH_*`, `SCOUT_DRIVER`.
+  `REVERB_*`, `AWS_*` (local storage), `MEILISEARCH_*`, `SCOUT_DRIVER`, and
+  `SESSION_DOMAIN` and `SANCTUM_STATEFUL_DOMAINS` (they follow `APP_URL`).
 - It shows a **side-by-side difference** first and writes only what you accept.
 - Comments, order and unknown keys stay exactly as they were. The old file is
   backed up before each write.
@@ -88,6 +89,7 @@ How it should behave:
 | `liberty.yml` in the repository so a teammate gets the same PHP, services and name | M |
 | Import `herd.yml`, Laragon sites, Sail's `compose.yaml` | S each |
 | Upgrade check before moving to a newer PHP or Laravel | M |
+| Faster installs: offer a Windows Defender exclusion for the projects folder. It lowers protection there, so ask first | S |
 
 ## 3. Running processes
 
@@ -208,7 +210,11 @@ them good access instead.
   until the worker is restarted.
 - **Octane**: FrankenPHP now ships a Windows build and RoadRunner has one, but
   Laravel's documentation does not promise either on Windows. Needs a trial first.
-- WSL or Docker support would solve these and roughly double the work. Skip.
+- **Wildcard names**: the hosts file has none, and each change raises an
+  administrator prompt. Workspaces and per-tenant subdomains need either a helper
+  installed once as a Windows service, or a small local DNS server for `.test`.
+  Decide this before section 9.
+- WSL or Docker support would solve the Linux-only items and roughly double the work. Skip.
 
 ## Three ways to build it
 
