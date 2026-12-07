@@ -183,7 +183,7 @@ pub fn mysql_ini(root: &Root, s: &Settings, id: &str, version: &str) -> String {
     for (key, value) in merged("mysql", &server.values) {
         out += &format!("{key}=\"{value}\"\n");
     }
-    out += &format!("!include \"{}\"\n", slashes(&custom_files(root, id)[0]));
+    out += &format!("!include {}\n", slashes(&custom_files(root, id)[0]));
     out
 }
 
@@ -375,10 +375,12 @@ mod tests {
 
     #[test]
     fn database_configs_listen_on_loopback_and_load_custom_last() {
-        let root = Root(PathBuf::from("C:/x"));
+        let root = Root(PathBuf::from("C:/x y"));
         let s = Settings::default();
         let my = mysql_ini(&root, &s, "mysql", "8.4.13");
-        assert!(my.contains("bind-address=127.0.0.1") && my.trim_end().ends_with("mysql.ini\""));
+        assert!(my.contains("bind-address=127.0.0.1"));
+        // MySQL reads quotes after !include as part of the file name.
+        assert!(my.ends_with("\n!include C:/x y/config/custom/mysql.ini\n"), "{my}");
         assert!(my.contains("data/mysql/8.4\""));
         let pg = postgres_conf(&root, &s);
         assert!(pg.contains("listen_addresses = '127.0.0.1'"));
