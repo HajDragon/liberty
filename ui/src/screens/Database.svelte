@@ -66,7 +66,11 @@
       // Coming from a server's Browse button keeps that server.
       const ready = (o: Owned) => o.engine === 'sqlite' || engines.some((e) => e.id === o.engine && e.state === 'running');
       // Prefer one that can be shown at once over one whose server is stopped.
-      const first = asked ?? (SERVERS.includes(app.focus) ? undefined : (found.find(ready) ?? found.find((o) => o.engine)));
+      // Asked for one project: open that one or nothing, never another one's data.
+      const named = app.focus.startsWith('project:');
+      const refused = named && !asked ? found.find((o) => `project:${o.project}` === app.focus)?.note : null;
+      if (refused) toast(refused, true);
+      const first = asked ?? (named || SERVERS.includes(app.focus) ? undefined : (found.find(ready) ?? found.find((o) => o.engine)));
       owned = found;
       if (first) await openProject(first);
     } catch (e) {
