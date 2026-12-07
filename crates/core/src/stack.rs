@@ -922,6 +922,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn logs_are_read_only_by_a_name_from_their_folder() {
+        let dir = std::env::temp_dir().join(format!("liberty-logs-{}", std::process::id()));
+        let stack = Stack::load(dir.clone()).unwrap();
+        let site = dir.join("www").join("shop").join("storage").join("logs");
+        fs::create_dir_all(&site).unwrap();
+        fs::create_dir_all(stack.root.logs()).unwrap();
+        fs::write(dir.join("www").join("shop").join("artisan"), "").unwrap();
+        fs::write(dir.join("secret.log"), "secret").unwrap();
+        fs::write(stack.root.logs().join("nginx-error.log"), "boom").unwrap();
+        fs::write(
+            site.join("browser.log"),
+            "[2026-01-31 10:00:00] local.ERROR: x is not defined
+",
+        )
+        .unwrap();
+        assert_eq!(stack.read_log("nginx-error.log").unwrap(), "boom");
+        assert_eq!(stack.laravel_log("shop", Some("browser.log")).unwrap().entries[0].message, "x is not defined");
+        let absolute = dir.join("secret.log").display().to_string();
+        for bad in ["../secret.log", &absolute] {
+            assert!(stack.read_log(bad).is_err(), "{bad}");
+            assert!(stack.laravel_log("shop", Some(bad)).is_err(), "{bad}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn only_a_webp_picture_becomes_the_background() {
         let dir = std::env::temp_dir().join(format!("liberty-photo-{}", std::process::id()));
         let stack = Stack::load(dir.clone()).unwrap();

@@ -393,7 +393,7 @@
             {/if}
           </div>
         </div>
-        <span class="muted small">Agents opened in this folder can then read caught mail, queue and process output, start servers and save database snapshots. They cannot delete or restore anything through Liberty. Copy settings gives the entry for agents that do not read .mcp.json.</span>
+        <span class="muted small">Agents opened in this folder can then read logs, caught mail, queue and process output, start servers and save database snapshots. They cannot delete or restore anything through Liberty. Copy settings gives the entry for agents that do not read .mcp.json.</span>
         {#if agents.shared}<span class="warn small">.mcp.json is tracked by git, and it holds paths from this PC. Check before you commit it.</span>{/if}
       </section>
     {/if}

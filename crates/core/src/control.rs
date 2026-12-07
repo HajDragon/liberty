@@ -15,8 +15,11 @@ use std::{
 
 /// Everything reachable from outside the window. Nothing here deletes, restores, takes a file
 /// path or free SQL, or touches the hosts file, certificates or PATH: callers include agents
-/// that read mail and logs written by strangers.
-pub const ALLOWED: [&str; 15] = [
+/// that read mail and logs written by strangers. Logs are picked by name from Liberty's own list.
+pub const ALLOWED: [&str; 18] = [
+    "log_files",
+    "read_log",
+    "laravel_log",
     "overview",
     "health",
     "app_processes",
@@ -125,7 +128,7 @@ mod tests {
         assert!(call(&root, "overview", json!({})).unwrap_err().to_string().contains("not running"));
         serve(&root, Arc::new(|method: &str, args: &Value| Ok(json!([method, args["x"]])))).unwrap();
         assert_eq!(call(&root, "overview", json!({ "x": 1 })).unwrap(), json!(["overview", 1]));
-        for method in ["sync_hosts", "trust_ca", "query", "snapshot_restore", "mail_delete"] {
+        for method in ["sync_hosts", "trust_ca", "query", "snapshot_restore", "mail_delete", "laravel_log_clear"] {
             assert!(call(&root, method, json!({})).unwrap_err().to_string().contains("outside the app"), "{method}");
         }
         let address: Value =

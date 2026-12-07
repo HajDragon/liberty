@@ -54,8 +54,11 @@ the running window. Run it without arguments for the list.
 are copied to `backups\agents` first. Liberty never writes your global agent settings;
 **Copy settings** is for agents that need that.
 
-Through Liberty an agent can see servers, sites, health, process output, queue jobs and
-caught mail, start and stop servers and processes, and save a database snapshot. It cannot
+Through Liberty an agent can see servers, sites, health, server and Laravel logs, process
+output, queue jobs and caught mail, start and stop servers and processes, and save a database snapshot. It cannot
 delete, restore, run SQL, or touch the hosts file, certificates or PATH. This limits
 Liberty's server only: an agent with a terminal, or Boost's own database tool, can do
 more. Requests are accepted only from your Windows account, over `127.0.0.1`.
+
+Browser console messages are recorded by Laravel Boost, not by Liberty: in a project with
+Boost, they are in `storage/logs/browser.log` once you have opened a page.
