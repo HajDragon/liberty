@@ -2,10 +2,12 @@
 
 use crate::util::{command, protect, run, unprotect, write_atomic, Root};
 use anyhow::{Context, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, GeneralSubtree, IsCa,
     Issuer, KeyPair, KeyUsagePurpose, NameConstraints,
 };
+use sha1::{Digest, Sha1};
 use std::{fs, path::PathBuf};
 
 pub const CA_NAME: &str = "Liberty Local CA";
@@ -93,11 +95,17 @@ pub fn site_cert(root: &Root, name: &str) -> Result<(PathBuf, PathBuf)> {
     Ok((crt, key))
 }
 
-pub fn is_trusted() -> bool {
-    command("certutil")
-        .args(["-user", "-verifystore", "Root", CA_NAME])
-        .output()
-        .is_ok_and(|o| o.status.success())
+/// How Windows identifies this folder's own authority. Its name is the same in every folder.
+fn thumbprint(root: &Root) -> Result<String> {
+    let pem = fs::read_to_string(ca_cert_path(root))?;
+    let body: String = pem.lines().filter(|l| !l.starts_with('-')).collect();
+    Ok(Sha1::digest(STANDARD.decode(body)?).iter().map(|b| format!("{b:02x}")).collect())
+}
+
+pub fn is_trusted(root: &Root) -> bool {
+    thumbprint(root).is_ok_and(|id| {
+        command("certutil").args(["-user", "-verifystore", "Root", &id]).output().is_ok_and(|o| o.status.success())
+    })
 }
 
 /// Windows shows its own confirmation dialog before adding the authority.
@@ -111,8 +119,8 @@ pub fn trust(root: &Root) -> Result<()> {
     Ok(())
 }
 
-pub fn untrust() -> Result<()> {
-    run(command("certutil").args(["-user", "-delstore", "Root", CA_NAME]))?;
+pub fn untrust(root: &Root) -> Result<()> {
+    run(command("certutil").args(["-user", "-delstore", "Root", &thumbprint(root)?]))?;
     Ok(())
 }
 
@@ -135,6 +143,10 @@ mod tests {
         assert!(fs::read_to_string(&key).unwrap().contains("PRIVATE KEY"));
         site_cert(&root, "blog").unwrap();
         assert_eq!(ca, fs::read_to_string(ca_cert_path(&root)).unwrap());
+        // The same identifier Windows reports, and a new authority is not trusted just by its name.
+        let dump = command("certutil").arg("-dump").arg(ca_cert_path(&root)).output().unwrap();
+        assert!(String::from_utf8_lossy(&dump.stdout).contains(&thumbprint(&root).unwrap()));
+        assert!(!is_trusted(&root));
         let _ = fs::remove_dir_all(&root.0);
     }
 }

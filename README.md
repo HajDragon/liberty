@@ -106,7 +106,7 @@ to keep first.**
 | Problem | What to do |
 |---|---|
 | The browser cannot find `name.test` | **Update hosts file** on the Dashboard |
-| Certificate warning | **Trust it** on Sites. If Liberty already says trusted but you used it from another folder before, choose **Remove trust**, then **Trust it** |
+| Certificate warning | **Trust it** on Sites |
 | Firefox or Zen still warns | They keep their own list: import `certs\liberty-ca.crt` from Liberty's folder in their certificate settings, instead of accepting the warning |
 | "port 80 is already used by …" | Another program (IIS, XAMPP, Laragon, Herd, another MySQL) has the port. Stop it, or change the port under **Servers** |
 | 502 Bad Gateway | PHP is stopped: **Start all**. Details are under **Logs** |

@@ -318,9 +318,9 @@ impl App {
             "app_stop" => json!(stack.app_stop(&name()?, &id()?)?),
             "app_log" => json!(stack.app_log(&name()?, &id()?)?),
             "sync_hosts" => json!(stack.sync_hosts(&self.helper)?),
-            "ca_status" => json!({ "trusted": certs::is_trusted(), "path": certs::ca_cert_path(&stack.root) }),
+            "ca_status" => json!({ "trusted": certs::is_trusted(&stack.root), "path": certs::ca_cert_path(&stack.root) }),
             "trust_ca" => json!(stack.trust_ca()?),
-            "untrust_ca" => json!(certs::untrust()?),
+            "untrust_ca" => json!(certs::untrust(&stack.root)?),
             "open" => {
                 let what: String = arg(a, "what")?;
                 let site = arg::<Option<String>>(a, "name")?;
