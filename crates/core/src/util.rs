@@ -83,10 +83,21 @@ pub fn write_atomic(path: &Path, content: impl AsRef<[u8]>) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
+    // liberty-cli runs many times at once: leave an unchanged file alone, and never share a temporary one.
+    let content = content.as_ref();
+    let same = || fs::read(path).is_ok_and(|old| old == content);
+    if same() {
+        return Ok(());
+    }
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
+    tmp.push(format!(".{}-{:?}.tmp", std::process::id(), std::thread::current().id()));
     fs::write(&tmp, content)?;
-    fs::rename(&tmp, path).with_context(|| format!("write {}", path.display()))?;
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        if !same() {
+            return Err(e).with_context(|| format!("write {}", path.display()));
+        }
+    }
     Ok(())
 }
 

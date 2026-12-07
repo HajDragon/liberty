@@ -56,20 +56,25 @@ fn label(id: &str) -> String {
 }
 
 impl Stack {
-    pub fn open(root: PathBuf) -> Result<Stack> {
+    /// Settings and paths only: takes over no server and tidies nothing.
+    pub fn load(root: PathBuf) -> Result<Stack> {
         let root = Root(root);
-        root.create_all()?;
         let settings = Settings::load(&root)?;
-        let index = root.www().join("index.php");
-        if !index.exists() && !root.www().join("index.html").exists() {
-            write_atomic(&index, include_str!("welcome.php"))?;
-        }
-        let stack = Stack {
+        Ok(Stack {
             services: Supervisor::new(root.clone()),
             root,
             settings: Mutex::new(settings),
             changes: Mutex::new(()),
-        };
+        })
+    }
+
+    pub fn open(root: PathBuf) -> Result<Stack> {
+        Root(root.clone()).create_all()?;
+        let stack = Stack::load(root)?;
+        let index = stack.root.www().join("index.php");
+        if !index.exists() && !stack.root.www().join("index.html").exists() {
+            write_atomic(&index, include_str!("welcome.php"))?;
+        }
         stack.adopt();
         // Dev servers die with the app, but after a crash their marker file remains.
         for site in stack.sites().into_iter().filter(|s| s.laravel) {

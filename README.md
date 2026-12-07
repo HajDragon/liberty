@@ -6,8 +6,8 @@ Rust engine, Tauri window, Svelte interface.
 
 ## Run it
 
-Put `liberty.exe` and `hosts-helper.exe` in an empty folder and start
-`liberty.exe`. Everything (servers, data, settings, sites) is kept in that
+Put `liberty.exe`, `hosts-helper.exe` and `liberty-cli.exe` in an empty folder and
+start `liberty.exe`. Everything (servers, data, settings, sites) is kept in that
 folder. On the Dashboard choose **Install** to download the default stack, then
 **Start all**.
 
@@ -48,13 +48,31 @@ but left unticked. Redis on Windows is a community build. PHP 8.6 has no Redis
 extension yet. A Meilisearch update starts with an empty index: run
 `php artisan scout:import` again.
 
+## Command line and coding agents
+
+`liberty-cli.exe php`, `composer` and `artisan` use the PHP of the project folder
+you are in, without changing your PATH. `status`, `start`, `stop`, `restart` and
+`health` talk to the running window. Run it without arguments for the list.
+
+**Coding agents** on a project's Overview tab adds Liberty's MCP server to the
+project's `.mcp.json` and can install Laravel Boost, pointed at the right PHP.
+Existing agent files are copied to `backupsgents` first. Liberty never writes
+your global agent settings; **Copy settings** is for agents that need that.
+
+Through Liberty an agent can see servers, sites, health, process output, queue
+jobs and caught mail, start and stop servers and processes, and save a database
+snapshot. It cannot delete, restore, run SQL, or touch the hosts file,
+certificates or PATH. This limits Liberty's server only: an agent with a terminal,
+or Boost's own database tool, can do more. Requests are accepted only from your
+Windows account, over `127.0.0.1`.
+
 ## Build
 
     pnpm --dir ui install
-    cargo build --release -p hosts-helper
+    cargo build --release -p hosts-helper -p liberty-cli
     ui\node_modules\.bin\tauri.cmd build
 
-Both programs land in `target\release`. A plain `cargo build` of the app expects
+The three programs land in `target\release`. A plain `cargo build` of the app expects
 the interface dev server (`pnpm --dir ui dev`).
 
 ## Test
@@ -75,6 +93,7 @@ The tests that run real servers download them into a folder you choose:
 | `crates/core` | downloads, config, services, sites, certificates, PHP, backups |
 | `crates/db` | database editor for MySQL, MariaDB and PostgreSQL |
 | `crates/hosts-helper` | the only part that runs with administrator rights |
+| `crates/cli` | `liberty-cli`: command line and MCP server |
 | `src-tauri` | window, tray and the requests the interface can make |
 | `ui` | the interface |
 | `docs/design.md` | the design |
@@ -93,8 +112,8 @@ removing packages, adding an extension file, the file pickers, and the app's
 - Editing a MySQL column drops its comment and `ON UPDATE` rule.
 - No automatic backup before moving a database to a newer patch release (the
   design asks for one). Use **Backup** first.
-- Xdebug is the only downloadable extension.
-- No installer or automatic updates. No Redis: it has no official Windows build.
+- Xdebug and the Redis extension are the only downloadable ones.
+- No installer or automatic updates.
 
 Interface font: [Libron](https://github.com/nicoverbruggen/libron) by Nico
 Verbruggen, SIL Open Font License (`ui/public/fonts/LICENSE-Libron.txt`).

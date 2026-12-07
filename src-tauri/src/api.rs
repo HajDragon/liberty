@@ -25,6 +25,11 @@ fn arg<T: DeserializeOwned>(args: &Value, name: &str) -> Result<T> {
 }
 
 impl App {
+    /// The command-line program sits next to this one.
+    fn cli(&self) -> PathBuf {
+        self.helper.with_file_name("liberty-cli.exe")
+    }
+
     fn target(&self, engine: &str, database: &str) -> Result<Target> {
         if !["mysql", "mariadb", "postgres"].contains(&engine) {
             bail!("unknown database engine");
@@ -288,6 +293,8 @@ impl App {
             "queue" => json!(stack.queue(&name()?)?),
             "queue_action" => json!(stack.queue_action(&name()?, &id()?, &arg::<Option<String>>(a, "job")?.unwrap_or_default())?),
             "mail_status" => json!(stack.mail_status(&name()?)?),
+            "agents" => json!(stack.agents(&name()?, &self.cli())?),
+            "connect_agents" => json!(stack.connect_agents(&name()?, arg(a, "boost")?, &self.cli())?),
             "service_setup" => json!(stack.service_setup(&id()?)?),
             "project_services" => json!(stack.project_services(&name()?)?),
             "service_require" => json!(stack.service_require(&name()?, &id()?)?),
@@ -347,7 +354,8 @@ impl App {
                             None => stack.php_list().into_iter().find(|p| p.default).map(|p| p.series),
                         };
                         let path = dir.map(|s| s.dir).unwrap_or_else(|| stack.root.www());
-                        let mut front = Vec::new();
+                        // Liberty's own folder, for liberty-cli.
+                        let mut front: Vec<PathBuf> = self.helper.parent().map(PathBuf::from).into_iter().collect();
                         for db in ["mysql", "mariadb", "postgres"] {
                             if let Ok(bin) = stack.tool(db, "bin") {
                                 front.push(bin);

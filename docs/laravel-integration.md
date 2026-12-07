@@ -240,6 +240,8 @@ other idea depends on the project model, and it is where Herd is weakest.
 5. **Services:** Redis, Meilisearch, RustFS.
    Built. Not in it: Garnet, MongoDB, several copies of one service.
 6. **Agents:** command line, MCP server, Boost.
+   Built. Not in it: "copy this error with context", a command for every screen,
+   the stateless MCP version of July 2026.
 7. **Advanced:** debug window, workspaces, sharing, deploys.
 
 ## Sources

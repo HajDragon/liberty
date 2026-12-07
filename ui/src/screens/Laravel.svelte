@@ -14,6 +14,7 @@
   type Change = { key: string; from: string | null; to: string | null; secret: boolean; selected: boolean };
 
   type Service = { id: string; label: string; purpose: string; installed: boolean; running: boolean; used: boolean; missing: string[] };
+  type Agents = { boost: boolean; connected: boolean; shared: boolean; snippet: string };
   type Process = { kind: string; label: string; command: string; state: string; message: string; url: string | null };
 
   // Repairs "Set up project" may run by itself, in this order.
@@ -31,6 +32,7 @@
   const TABS = [['overview', 'Overview'], ['logs', 'Logs'], ['mail', 'Mail'], ['database', 'Database'], ['artisan', 'Artisan'], ['queue', 'Queue']];
   let processes = $state<Process[]>([]);
   let services = $state<Service[]>([]);
+  let agents = $state<Agents | null>(null);
   let output = $state<{ kind: string; label: string; text: string } | null>(null);
 
   const busy = $derived(!!app.busy.laravel);
@@ -49,6 +51,7 @@
     changes = [];
     processes = [];
     services = [];
+    agents = null;
     target = null;
     if (current) load(current);
   });
@@ -98,6 +101,27 @@
     load();
   }
 
+  async function connect(boost: boolean) {
+    const of = name;
+    const body = boost
+      ? "Runs composer require laravel/boost --dev, which changes composer.json and runs the packages' scripts. Boost then writes guidelines and settings for the agents it finds. Existing agent files are copied to backups/agents first."
+      : "Adds Liberty to .mcp.json in the project. If Boost is installed, its entry is pointed at Liberty's PHP. Existing files are copied to backups/agents first.";
+    if ((await ask({ title: `Connect coding agents to ${of}?`, body, confirm: 'Connect' })) === null) return;
+    step = 'Coding agents';
+    await act('laravel', () => api('connect_agents', { name: of, boost }), 'Agents connected');
+    step = '';
+    load();
+  }
+
+  async function copySetup() {
+    try {
+      await navigator.clipboard.writeText(agents!.snippet);
+      toast('Settings copied');
+    } catch (e) {
+      toast(String(e), true);
+    }
+  }
+
   async function showOutput(p: Process) {
     try {
       output = { kind: p.kind, label: p.label, text: await api('app_log', { name, id: p.kind }) };
@@ -114,6 +138,8 @@
       [project, checks, changes] = [p, h, plan];
       const found = await api<Service[]>('project_services', { name: of });
       if (of === name) services = found;
+      const connection = await api<Agents>('agents', { name: of });
+      if (of === name) agents = connection;
       await loadProcesses(of);
     } catch (e) {
       toast(String(e), true);
@@ -349,6 +375,25 @@
           {/each}
         </ul>
         <span class="muted small">After starting one, apply the .env changes below to connect the project.</span>
+      </section>
+    {/if}
+
+    {#if agents && checks.some((c) => c.id === 'install' && c.ok) && !project.production}
+      <section class="glass card col">
+        <div class="row between">
+          <h2>Coding agents <span class="muted small">{agents.connected ? 'connected' : 'not connected'}{agents.boost ? ' · Boost installed' : ''}</span></h2>
+          <div class="row">
+            <button onclick={copySetup}>Copy settings</button>
+            {#if !agents.boost}
+              <button disabled={busy} onclick={() => connect(false)}>Connect without Boost</button>
+              <button class="primary" disabled={busy} onclick={() => connect(true)}>Add Boost and connect</button>
+            {:else}
+              <button class="primary" disabled={busy} onclick={() => connect(false)}>{agents.connected ? 'Connect again' : 'Connect'}</button>
+            {/if}
+          </div>
+        </div>
+        <span class="muted small">Agents opened in this folder can then read caught mail, queue and process output, start servers and save database snapshots. They cannot delete or restore anything through Liberty. Copy settings gives the entry for agents that do not read .mcp.json.</span>
+        {#if agents.shared}<span class="warn small">.mcp.json is tracked by git, and it holds paths from this PC. Check before you commit it.</span>{/if}
       </section>
     {/if}
 

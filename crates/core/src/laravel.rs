@@ -711,6 +711,10 @@ impl Stack {
                 add("assets", false, "Front-end assets", "Not built, and Vite is not running.".into(), Some("Build"));
             }
         }
+        if let Some(ok) = crate::agents::still_connected(dir) {
+            let detail = if ok { "Connected." } else { ".mcp.json no longer starts them through this Liberty." };
+            add("agents", ok, "Coding agents", detail.into(), Some("Reconnect"));
+        }
         if !composer["require"]["laravel/horizon"].is_null() {
             add("horizon", false, "Horizon", "Horizon cannot run on Windows. Use queue:work here.".into(), None);
         }
@@ -819,6 +823,7 @@ impl Stack {
                 not_production()?;
                 self.bucket(&site, &env, true)?;
             }
+            "agents" => self.connect_agents(name, false, &crate::agents::cli_path()?)?,
             "web" => {
                 self.start(&format!("php:{series}"))?;
                 self.start("nginx")?;

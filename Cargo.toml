@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/db", "crates/hosts-helper", "src-tauri"]
+members = ["crates/core", "crates/db", "crates/hosts-helper", "crates/cli", "src-tauri"]
 
 [profile.dev]
 debug = 0

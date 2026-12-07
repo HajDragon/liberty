@@ -1,9 +1,11 @@
 //! Liberty engine: everything except the window and the database editor.
 
+pub mod agents;
 pub mod backup;
 pub mod catalog;
 pub mod certs;
 pub mod config;
+pub mod control;
 pub mod envfile;
 pub mod extras;
 pub mod hosts;

@@ -2353,6 +2353,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "liberty-cli"
+version = "0.1.0"
+dependencies = [
+ "liberty-core",
+ "serde_json",
+]
+
+[[package]]
 name = "liberty-core"
 version = "0.1.0"
 dependencies = [

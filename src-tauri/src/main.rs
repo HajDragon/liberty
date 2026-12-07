@@ -47,6 +47,7 @@ fn quit(app: AppHandle) {
         let state = app.state::<Arc<App>>().inner().clone();
         // A database that will not stop cleanly is left running rather than killed.
         state.stack.stop_all();
+        liberty_core::control::close(&state.stack.root);
         app.exit(0);
     });
 }
@@ -116,6 +117,13 @@ fn main() {
                 tray = tray.icon(icon.clone());
             }
             tray.build(app)?;
+
+            // For liberty-cli and the MCP server. The window works without it.
+            let remote = state.clone();
+            let handler = move |method: &str, args: &Value| remote.call(method, args, &|_| {});
+            if let Err(e) = liberty_core::control::serve(&state.stack.root, Arc::new(handler)) {
+                eprintln!("command line access is off: {e:#}");
+            }
 
             let watcher = state.clone();
             std::thread::spawn(move || loop {
