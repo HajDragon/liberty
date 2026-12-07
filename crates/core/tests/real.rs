@@ -168,3 +168,49 @@ fn postgres_keeps_data() {
     let psql = ["-h", "127.0.0.1", "-p", "{port}", "-U", "postgres", "-t", "-v", "ON_ERROR_STOP=1", "-c"];
     database_cycle("postgres", "18.7-3", "bin/psql.exe", &psql, "keep_me", "SELECT 1");
 }
+
+#[test]
+#[ignore]
+fn projects_and_mail() {
+    let stack = open();
+    install(&stack, "nginx", "1.30.8");
+    install(&stack, "php", "8.5.13");
+    install(&stack, "composer", "2.11.3");
+    install(&stack, "mailpit", "1.34.1");
+    stack.php_set_default("8.5").unwrap();
+    stack.update(|s| s.mailpit.enabled = true).unwrap();
+    let names = ["t-plain", "t-static", "t-wp", "t-laravel"];
+    for name in names {
+        let _ = fs::remove_dir_all(stack.root.www().join(name));
+    }
+    for (name, kind) in names.iter().zip(["php", "static", "wordpress", "laravel"]) {
+        stack.create_project(name, kind).unwrap_or_else(|e| panic!("{kind}: {e:#}"));
+    }
+    stack.start("mailpit").unwrap();
+    stack.start("php:8.5").unwrap();
+    stack.start("nginx").unwrap();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let page = |name: &str, path: &str| {
+            curl(&["-k", "-L", "--ssl-revoke-best-effort", "--resolve", &format!("{name}.test:18443:127.0.0.1"), &format!("https://{name}.test:18443{path}")])
+        };
+        assert_eq!(page("t-plain", "/"), "Hello from t-plain.test");
+        assert!(page("t-static", "/").contains("t-static.test"));
+        let wp = page("t-wp", "/wp-admin/install.php");
+        assert!(wp.contains("WordPress"), "{wp}");
+        let laravel = page("t-laravel", "/");
+        assert!(laravel.contains("Laravel"), "{}", &laravel[..laravel.len().min(2000)]);
+
+        // PHP mail() lands in Mailpit.
+        fs::write(stack.root.www().join("t-plain/index.php"), "<?php var_export(mail('to@example.test', 'devstack mail test', 'hi'));").unwrap();
+        assert_eq!(page("t-plain", "/"), "true");
+        let inbox = curl(&["http://127.0.0.1:18025/api/v1/messages"]);
+        assert!(inbox.contains("devstack mail test"), "{inbox}");
+    }));
+    let stop = stack.stop_all();
+    for name in names {
+        let _ = fs::remove_dir_all(stack.root.www().join(name));
+    }
+    stack.refresh_sites().unwrap();
+    assert!(stop.is_empty(), "{stop:?}");
+    result.unwrap();
+}

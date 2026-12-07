@@ -4,6 +4,7 @@
   import { app, dismiss, go, refresh } from './lib/state.svelte';
   import { downloads } from './lib/downloads.svelte';
   import Modal from './lib/Modal.svelte';
+  import Palette from './lib/Palette.svelte';
   import Dashboard from './screens/Dashboard.svelte';
   import Sites from './screens/Sites.svelte';
   import Php from './screens/Php.svelte';
@@ -25,6 +26,7 @@
   ];
 
   let typed = $state('');
+  let palette = $state(false);
   let input = $state('');
   const dark = matchMedia('(prefers-color-scheme: dark)');
   let systemDark = $state(dark.matches);
@@ -52,6 +54,13 @@
   const running = $derived(app.overview?.services.filter((s) => s.state === 'running').length ?? 0);
 </script>
 
+<svelte:window onkeydown={(e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !app.dialog) {
+    e.preventDefault();
+    palette = !palette;
+  }
+}} />
+
 <div class="backdrop" aria-hidden="true"><i></i><i></i><i></i></div>
 
 <div class="shell">
@@ -64,6 +73,10 @@
       </button>
     {/each}
     <div class="grow"></div>
+    <button class="ghost" aria-label="Commands (Ctrl+K)" title="Commands (Ctrl+K)" onclick={() => (palette = true)}>
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l4 4" /></svg>
+      <span>Ctrl+K</span>
+    </button>
     <p class="muted small status"><i class:live={running > 0}></i>{running} running</p>
   </nav>
 
@@ -87,6 +100,8 @@
     <button class="toast glass" class:bad={t.bad} onclick={() => dismiss(t.id)}>{t.text}</button>
   {/each}
 </div>
+
+{#if palette}<Palette {pages} onclose={() => (palette = false)} />{/if}
 
 {#if app.dialog}
   {@const d = app.dialog}

@@ -368,6 +368,8 @@ impl App {
                 let (engine, database): (String, String) = (arg(a, "engine")?, arg(a, "database")?);
                 json!(stack.backup(&engine, &database)?)
             }
+            "backups" => json!(stack.backups()),
+            "delete_backup" => json!(stack.delete_backup(&name()?)?),
             "copy_database" => {
                 let (engine, database, to): (String, String, String) =
                     (arg(a, "engine")?, arg(a, "database")?, arg(a, "to")?);

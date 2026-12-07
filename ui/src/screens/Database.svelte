@@ -2,6 +2,8 @@
   import { api, pickFile, pickSave } from '../lib/api';
   import { act, app, ask, bytes, go, toast } from '../lib/state.svelte';
   import Modal from '../lib/Modal.svelte';
+  import Backups from './db/Backups.svelte';
+  import Connect from '../lib/Connect.svelte';
   import DataTab from './db/DataTab.svelte';
   import StructureTab from './db/StructureTab.svelte';
   import SqlTab from './db/SqlTab.svelte';
@@ -24,6 +26,8 @@
   let sql = $state('');
   let version = $state(0);
   let creating = $state<{ name: string; columns: Def[] } | null>(null);
+  let showBackups = $state(false);
+  let connect = $state(false);
   let columnsFor = $state<Record<string, string[]>>({});
 
   const service = $derived(engines.find((e) => e.id === engine));
@@ -174,6 +178,8 @@
           <button class="tiny" onclick={backup} disabled={app.busy.dump}>Backup</button>
           <button class="tiny" onclick={exportSql}>Export</button>
           <button class="tiny" onclick={importSql}>Import</button>
+          <button class="tiny" onclick={() => (showBackups = true)}>Restore…</button>
+          <button class="tiny" onclick={() => (connect = true)}>Connect…</button>
           {#if engine !== 'postgres'}<button class="tiny" onclick={copyAcross}>Copy to…</button>{/if}
           {#if !system && database}<button class="tiny danger" onclick={dropDatabase}>Drop</button>{/if}
         </div>
@@ -223,6 +229,13 @@
       {/if}
     </section>
   </div>
+{/if}
+
+{#if showBackups}
+  <Backups {ctx} onclose={() => (showBackups = false)} onrestored={() => { showBackups = false; refreshAll(); }} />
+{/if}
+{#if connect && service}
+  <Connect {service} {database} onclose={() => (connect = false)} />
 {/if}
 
 {#if creating}

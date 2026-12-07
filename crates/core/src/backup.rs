@@ -4,6 +4,13 @@ use crate::{util::{command, run, stamp}, Stack};
 use anyhow::{bail, Context, Result};
 use std::{fs, path::{Path, PathBuf}, process::Command};
 
+#[derive(serde::Serialize)]
+pub struct Backup {
+    pub name: String,
+    pub path: PathBuf,
+    pub bytes: u64,
+}
+
 impl Stack {
     /// A client program already pointed at the local server with its password.
     fn client(&self, engine: &str, program: &str) -> Result<Command> {
@@ -58,6 +65,32 @@ impl Stack {
             c.arg(database).stdin(fs::File::open(file)?);
             run(&mut c).context("the import stopped with an error; earlier statements were applied")?;
         }
+        Ok(())
+    }
+
+    /// SQL files in backups/, newest first.
+    pub fn backups(&self) -> Vec<Backup> {
+        let mut list: Vec<(std::time::SystemTime, Backup)> = fs::read_dir(self.root.backups())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let meta = entry.metadata().ok()?;
+                (meta.is_file() && name.ends_with(".sql")).then(|| {
+                    let backup = Backup { name, path: entry.path(), bytes: meta.len() };
+                    (meta.modified().unwrap_or(std::time::UNIX_EPOCH), backup)
+                })
+            })
+            .collect();
+        list.sort_by(|a, b| b.0.cmp(&a.0));
+        list.into_iter().map(|(_, b)| b).collect()
+    }
+
+    /// Delete a file from the backup list; any other name is refused.
+    pub fn delete_backup(&self, name: &str) -> Result<()> {
+        let found = self.backups().into_iter().find(|b| b.name == name).context("no such backup")?;
+        fs::remove_file(found.path)?;
         Ok(())
     }
 

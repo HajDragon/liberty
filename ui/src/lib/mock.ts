@@ -102,6 +102,7 @@ export async function mock(method: string, args: Record<string, any>): Promise<a
     case 'grants': return ["GRANT USAGE ON *.* TO `app`@`localhost`"];
     case 'processes': return grid(['id', 'user', 'db', 'command', 'time'], [['8', 'root', 'shop', 'Query', '0']]);
     case 'variables': return [{ name: 'max_connections', value: '151', category: '', help: 'Maximum simultaneous clients.' }, { name: 'sql_mode', value: 'STRICT_TRANS_TABLES', category: '', help: '' }];
+    case 'backups': return [{ name: 'mysql-shop-20261207-101500.sql', path: 'backups/mysql-shop-20261207-101500.sql', bytes: 48213 }];
     case 'backup': return 'C:\\devstack\\data\\backups\\shop.sql';
     default: return null;
   }
