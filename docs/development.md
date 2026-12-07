@@ -21,6 +21,9 @@ GitHub runs these on every push and pull request (`.github/workflows/ci.yml`), p
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
 
+CodeQL (`codeql.yml`) also scans the Rust and TypeScript on pull requests, on `main` and
+weekly. Findings are under the repository's Security tab.
+
 The tests that run real servers download them into a folder you choose:
 
     $env:LIBERTY_TEST_ROOT = "C:\path\to\scratch"
