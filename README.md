@@ -2,6 +2,8 @@
 
 <h1 align="center">Liberty</h1>
 
+<p align="center">English · <a href="README.nl.md">Nederlands</a> · <a href="README.fa.md">فارسی</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ru.md">Русский</a></p>
+
 <p align="center">A local web development stack for Windows: Nginx, PHP and MySQL with <code>.test</code> sites,<br>HTTPS, a database editor and Laravel tools, all in one portable folder.</p>
 
 <p align="center">
