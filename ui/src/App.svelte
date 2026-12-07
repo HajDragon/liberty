@@ -1,0 +1,138 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { native, onProgress } from './lib/api';
+  import { app, dismiss, go, refresh } from './lib/state.svelte';
+  import { downloads } from './lib/downloads.svelte';
+  import Modal from './lib/Modal.svelte';
+  import Dashboard from './screens/Dashboard.svelte';
+  import Sites from './screens/Sites.svelte';
+  import Php from './screens/Php.svelte';
+  import Settings from './screens/Settings.svelte';
+  import Database from './screens/Database.svelte';
+  import Packages from './screens/Packages.svelte';
+  import Logs from './screens/Logs.svelte';
+  import Preferences from './screens/Preferences.svelte';
+
+  const pages = [
+    ['dashboard', 'Dashboard', 'M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z'],
+    ['sites', 'Sites', 'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18'],
+    ['database', 'Database', 'M4 6c0-4 16-4 16 0s-16 4-16 0zM4 6v12c0 4 16 4 16 0V6M4 12c0 4 16 4 16 0'],
+    ['php', 'PHP', 'M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16'],
+    ['settings', 'Servers', 'M4 6h16M4 12h16M4 18h16M9 4v4M15 10v4M7 16v4'],
+    ['packages', 'Packages', 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9'],
+    ['logs', 'Logs', 'M6 3h9l4 4v14H6zM9 11h7M9 15h7M9 7h3'],
+    ['preferences', 'Preferences', 'M12 9a3 3 0 100 6 3 3 0 000-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2'],
+  ];
+
+  let typed = $state('');
+  let input = $state('');
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  let systemDark = $state(dark.matches);
+
+  $effect(() => {
+    const choice = app.overview?.theme ?? 'system';
+    document.documentElement.dataset.theme = choice === 'system' ? (systemDark ? 'dark' : 'light') : choice;
+  });
+
+  $effect(() => {
+    typed = '';
+    input = app.dialog?.input?.value ?? '';
+  });
+
+  onMount(() => {
+    if (native) document.documentElement.classList.add('native');
+    const change = () => (systemDark = dark.matches);
+    dark.addEventListener('change', change);
+    onProgress((p) => (downloads[`${p.service} ${p.version}`] = p.total ? p.done / p.total : 0));
+    refresh();
+    const timer = setInterval(() => document.visibilityState === 'visible' && refresh(), 2500);
+    return () => { clearInterval(timer); dark.removeEventListener('change', change); };
+  });
+
+  const running = $derived(app.overview?.services.filter((s) => s.state === 'running').length ?? 0);
+</script>
+
+<div class="backdrop" aria-hidden="true"><i></i><i></i><i></i></div>
+
+<div class="shell">
+  <nav class="glass" aria-label="Main">
+    <div class="brand"><img src="/icon.svg" alt="" width="30" height="30" /><span>Devstack</span></div>
+    {#each pages as [id, label, path]}
+      <button class="ghost" class:on={app.page === id} aria-current={app.page === id ? 'page' : undefined} aria-label={label} title={label} onclick={() => go(id)}>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d={path} /></svg>
+        <span>{label}</span>
+      </button>
+    {/each}
+    <div class="grow"></div>
+    <p class="muted small status"><i class:live={running > 0}></i>{running} running</p>
+  </nav>
+
+  <main>
+    {#if !app.overview}
+      <p class="muted">Loading…</p>
+    {:else if app.page === 'dashboard'}<Dashboard />
+    {:else if app.page === 'sites'}<Sites />
+    {:else if app.page === 'database'}<Database />
+    {:else if app.page === 'php'}<Php />
+    {:else if app.page === 'settings'}<Settings />
+    {:else if app.page === 'packages'}<Packages />
+    {:else if app.page === 'logs'}<Logs />
+    {:else}<Preferences />
+    {/if}
+  </main>
+</div>
+
+<div class="toasts" role="status" aria-live="polite">
+  {#each app.toasts as t (t.id)}
+    <button class="toast glass" class:bad={t.bad} onclick={() => dismiss(t.id)}>{t.text}</button>
+  {/each}
+</div>
+
+{#if app.dialog}
+  {@const d = app.dialog}
+  <Modal title={d.title} onclose={() => d.done(null)}>
+    <form class="col" onsubmit={(e) => { e.preventDefault(); if (!d.type || typed === d.type) d.done(input); }}>
+      <p>{d.body}</p>
+      {#if d.code}<pre class="glass card">{d.code}</pre>{/if}
+      {#if d.input}
+        <label class="col">{d.input.label}<input type={d.input.password ? 'password' : 'text'} bind:value={input} /></label>
+      {/if}
+      {#if d.type}
+        <label class="col"><span>Type <b>{d.type}</b> to confirm</span><input bind:value={typed} autocomplete="off" /></label>
+      {/if}
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" onclick={() => d.done(null)}>Cancel</button>
+        <button type="submit" class={d.danger ? 'danger' : 'primary'} disabled={!!d.type && typed !== d.type}>{d.confirm}</button>
+      </div>
+    </form>
+  </Modal>
+{/if}
+
+<style>
+  .backdrop { position: fixed; inset: 0; z-index: -1; background: var(--tint); overflow: hidden; }
+  .backdrop i { position: absolute; border-radius: 50%; filter: blur(80px); animation: drift 28s ease-in-out infinite alternate; }
+  .backdrop i:nth-child(1) { width: 46vw; height: 46vw; left: -10vw; top: -16vw; background: var(--blob-a); }
+  .backdrop i:nth-child(2) { width: 40vw; height: 40vw; right: -12vw; top: 30vh; background: var(--blob-b); animation-delay: -9s; }
+  .backdrop i:nth-child(3) { width: 30vw; height: 30vw; left: 30vw; bottom: -18vw; background: var(--blob-c); animation-delay: -17s; }
+  @keyframes drift { to { transform: translate(5vw, 6vh) scale(1.12); } }
+
+  .shell { display: grid; grid-template-columns: 188px minmax(0, 1fr); gap: 14px; padding: 12px; height: 100%; }
+  nav { display: flex; flex-direction: column; gap: 3px; padding: 14px 10px; min-height: 0; overflow: auto; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 14px; font-size: 19px; font-weight: 700; }
+  nav button { justify-content: flex-start; gap: 11px; border-radius: 12px; min-height: 38px; flex: none; }
+  nav button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .status { display: flex; align-items: center; gap: 8px; padding: 0 10px; margin: 0; }
+  .status i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .status i.live { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+  main { min-height: 0; overflow: auto; padding: 8px 6px 8px 2px; }
+
+  .toasts { position: fixed; right: 18px; top: 18px; z-index: 50; display: flex; flex-direction: column; gap: 8px; width: min(420px, 80vw); }
+  .toast { display: block; text-align: left; white-space: pre-wrap; border-radius: 14px; padding: 11px 15px; background: var(--glass-strong); max-height: 40vh; overflow: auto; }
+  .toast.bad { border-color: var(--danger); }
+
+  @media (max-width: 1050px) {
+    .shell { grid-template-columns: 62px minmax(0, 1fr); }
+    nav span, .brand span, .status { display: none; }
+    nav button { justify-content: center; }
+  }
+</style>

@@ -1,0 +1,155 @@
+@font-face { font-family: Libron; src: url('/fonts/Libron-Regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: Libron; src: url('/fonts/Libron-Italic.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: Libron; src: url('/fonts/Libron-Bold.woff2') format('woff2'); font-weight: 600 700; font-display: swap; }
+@font-face { font-family: Libron; src: url('/fonts/Libron-BoldItalic.woff2') format('woff2'); font-weight: 600 700; font-style: italic; font-display: swap; }
+
+:root {
+  --serif: Libron, Georgia, serif;
+  --mono: 'Cascadia Code', 'Cascadia Mono', Consolas, monospace;
+  --radius: 18px;
+  --radius-s: 11px;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --text: #161a2b;
+  --muted: #565d78;
+  --tint: rgba(238, 241, 250, 0.72);
+  --glass: rgba(255, 255, 255, 0.52);
+  --glass-strong: rgba(255, 255, 255, 0.78);
+  --solid: #f7f8fd;
+  --field: rgba(255, 255, 255, 0.66);
+  --stroke: rgba(30, 40, 90, 0.12);
+  --shine: rgba(255, 255, 255, 0.9);
+  --shadow: 0 10px 34px rgba(40, 50, 110, 0.12);
+  --hover: rgba(40, 55, 130, 0.07);
+  --accent: #4453d6;
+  --accent-soft: rgba(68, 83, 214, 0.13);
+  --on-accent: #fff;
+  --ok: #13795b;
+  --warn: #8a5a00;
+  --danger: #b4232f;
+  --blob-a: rgba(124, 140, 255, 0.42);
+  --blob-b: rgba(54, 214, 195, 0.36);
+  --blob-c: rgba(255, 143, 207, 0.28);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --text: #eceefa;
+  --muted: #a4aac6;
+  --tint: rgba(11, 13, 22, 0.70);
+  --glass: rgba(255, 255, 255, 0.055);
+  --glass-strong: rgba(30, 33, 52, 0.82);
+  --solid: #171a29;
+  --field: rgba(255, 255, 255, 0.06);
+  --stroke: rgba(255, 255, 255, 0.11);
+  --shine: rgba(255, 255, 255, 0.10);
+  --shadow: 0 14px 40px rgba(0, 0, 0, 0.38);
+  --hover: rgba(255, 255, 255, 0.07);
+  --accent: #97a2ff;
+  --accent-soft: rgba(151, 162, 255, 0.17);
+  --on-accent: #10132a;
+  --ok: #5fd6ac;
+  --warn: #f0be62;
+  --danger: #ff8b93;
+  --blob-a: rgba(92, 104, 230, 0.30);
+  --blob-b: rgba(30, 170, 160, 0.22);
+  --blob-c: rgba(190, 80, 160, 0.16);
+}
+
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+html { background: var(--solid); }
+html.native { background: transparent; }
+body {
+  font: 15px/1.5 var(--serif);
+  color: var(--text);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1 { font-size: 26px; margin: 0; letter-spacing: -0.01em; }
+h2 { font-size: 17px; margin: 0 0 10px; }
+h3 { font-size: 15px; margin: 0 0 6px; }
+p { margin: 0 0 8px; }
+code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
+pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+.ok { color: var(--ok); }
+.warn { color: var(--warn); }
+.bad { color: var(--danger); }
+
+.glass {
+  background: var(--glass);
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius);
+  box-shadow: inset 0 1px 0 var(--shine), var(--shadow);
+  backdrop-filter: blur(26px) saturate(170%);
+}
+.card { padding: 18px 20px; }
+
+button, input, select, textarea { font: inherit; color: inherit; }
+button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 6px 14px; min-height: 34px;
+  background: var(--field);
+  border: 1px solid var(--stroke);
+  border-radius: 999px;
+  box-shadow: inset 0 1px 0 var(--shine);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, transform 0.1s, border-color 0.15s;
+}
+button:hover:not(:disabled) { background: var(--hover); border-color: var(--accent); }
+button:active:not(:disabled) { transform: scale(0.975); }
+button:disabled { opacity: 0.45; cursor: default; }
+button.primary { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 600; }
+button.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
+button.danger { color: var(--danger); }
+button.ghost { background: transparent; border-color: transparent; box-shadow: none; }
+button.tiny { min-height: 26px; padding: 2px 9px; font-size: 13px; }
+
+input, select, textarea {
+  background: var(--field);
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius-s);
+  padding: 6px 11px;
+  min-height: 34px;
+  min-width: 0;
+}
+select option { background: var(--solid); color: var(--text); }
+textarea { width: 100%; resize: vertical; font-family: var(--mono); font-size: 12.5px; }
+input[type='checkbox'] { min-height: 0; width: 16px; height: 16px; accent-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.grow { flex: 1; min-width: 0; }
+.between { justify-content: space-between; }
+.cards { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); }
+
+.segmented { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--field); border: 1px solid var(--stroke); flex-wrap: wrap; }
+.segmented button { border-color: transparent; background: transparent; box-shadow: none; min-height: 28px; padding: 3px 14px; }
+.segmented button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+.chip { display: inline-block; padding: 1px 9px; border-radius: 999px; background: var(--accent-soft); font-size: 12.5px; }
+
+table.plain { border-collapse: collapse; width: 100%; }
+table.plain th { text-align: left; font-weight: 600; color: var(--muted); font-size: 13px; }
+table.plain th, table.plain td { padding: 7px 10px; border-bottom: 1px solid var(--stroke); vertical-align: middle; }
+table.plain tr:last-child td { border-bottom: 0; }
+
+::-webkit-scrollbar { width: 11px; height: 11px; }
+::-webkit-scrollbar-thumb { background: var(--stroke); border-radius: 9px; border: 3px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); background-clip: padding-box; border: 3px solid transparent; }
+::-webkit-scrollbar-corner { background: transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass { background: var(--solid); backdrop-filter: none; }
+  html.native { background: var(--solid); }
+}
