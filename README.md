@@ -1,139 +1,144 @@
-# Liberty
+<p align="center"><img src="ui/public/icon.svg" alt="" width="88"></p>
 
-A local web development stack for Windows: Nginx, PHP, MySQL, with MariaDB and
-PostgreSQL as alternatives, `.test` sites with HTTPS, and a database editor.
-Rust engine, Tauri window, Svelte interface.
+<h1 align="center">Liberty</h1>
 
-**Looks.** White (default) and black, plus the colourful glass themes, under
-Preferences. Any of them can sit on one of ten bundled photos or one of your own;
-[photo credits](ui/public/wallpapers/README.md).
+<p align="center">A local web development stack for Windows: Nginx, PHP and MySQL with <code>.test</code> sites,<br>HTTPS, a database editor and Laravel tools, all in one portable folder.</p>
 
-## Run it
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/dashboard-dark.png">
+    <img src="docs/images/dashboard-light.png" alt="Liberty's dashboard: Nginx, PHP and MySQL running, with two .test sites" width="900">
+  </picture>
+</p>
 
-Put `liberty.exe`, `hosts-helper.exe` and `liberty-cli.exe` in an empty folder and
-start `liberty.exe`. Everything (servers, data, settings, sites) is kept in that
-folder. On the Dashboard choose **Install** to download the default stack, then
-**Start all**.
+> **Early version (0.1.0).** It works for daily Laravel and PHP development, but read
+> [Known limits](#known-limits) before relying on it for data you cannot lose.
 
-Windows asks for permission twice, only when you press the matching button:
-**Update hosts file** (so `name.test` opens) and **Trust it** on the Sites screen
-(so HTTPS shows no warning).
+## What you get
 
-## Laravel
+- **Sites.** Every folder in `www` becomes `name.test`, with its own certificate. Folders
+  elsewhere can be added. New PHP, static, Laravel, Symfony or WordPress projects take one
+  form.
+- **PHP.** Versions 8.0 to 8.6 side by side, chosen per site, with extension switches and
+  settings.
+- **Databases.** MySQL by default, MariaDB or PostgreSQL if you prefer. Browse and edit
+  rows, write SQL, view a relation diagram, import and export CSV, back up and restore.
+  A Laravel project's SQLite file opens too.
+- **Laravel.** Health checks with fix buttons, `.env` changes shown before they are
+  written, Vite, queue, scheduler and Reverb, logs, caught mail, migrations with
+  snapshots, Artisan and failed jobs.
+- **Extras.** Redis, Meilisearch, S3-compatible storage (RustFS) and Mailpit.
+- **Coding agents.** A small MCP server lets an agent see health, logs and mail and start
+  servers, without delete or restore rights.
 
-The **Laravel** screen checks each project and repairs what it can, **Set up
-project** gets a fresh clone running, and the `.env` card shows every change
-before writing it (the old file is kept in `backups\env`). Liberty never changes
-a project whose `APP_ENV` is `production`.
+Downloads are checked against a recorded SHA-256 before anything is installed, and the
+servers listen on `127.0.0.1` only.
 
-**Processes** runs Vite, the queue, the scheduler and Reverb for each project;
-they stop with Liberty. Vite runs over plain http on this PC, exactly as `npm run
-dev` would, so no browser has to trust a certificate for your scripts.
+## Install
 
-Firefox and Zen keep their own list of certificate authorities. If they warn on a
-`.test` site, import `certs\liberty-ca.crt` in their certificate settings rather
-than accepting the warning. Node on your PC is used; without
-one, install it on the Packages screen. `.nvmrc` is not read.
+**You need** 64-bit Windows 10 or 11, the
+[Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+and WebView2 (part of Windows 11).
 
-Each project also has these tabs:
+1. Download the zip from [Releases](../../releases).
+2. Unpack it into an empty folder you can write to, such as `C:\Liberty`. Everything
+   Liberty installs and creates stays in that folder.
+3. Start `liberty.exe`. The programs are not code-signed yet, so Windows may show
+   "Windows protected your PC": choose **More info**, then **Run anyway**.
+4. On the Dashboard choose **Install** (a few hundred MB), then **Start all**.
 
-- **Logs:** `storage/logs`, grouped, with stack traces (the last 2 MB of a file).
-- **Mail:** what Mailpit caught. Apply the `.env` changes and each project gets
-  its own inbox. HTML mail is shown without scripts or remote images.
-- **Database:** migrate, roll back, seed and rebuild. A snapshot is saved before
-  each change; restoring one replaces the whole database. Snapshots are in
-  `backups\snapshots` and work only for Liberty's own servers and SQLite files
-  inside the project.
-- **Artisan:** run any command by its full name. Commands that keep running or
-  need a terminal are refused.
-- **Queue:** waiting jobs (listed for the database queue, counted for Redis) and
-  failed jobs, with retry.
+Closing the window keeps Liberty in the tray. **Quit** there stops everything.
 
-**Services** on the Overview tab installs and starts Redis, Meilisearch and
-RustFS (S3 storage), all reachable from this PC only. The `.env` card then
-connects the project; moving cache, sessions, queue or files to them is offered
-but left unticked. Redis on Windows is a community build. PHP 8.6 has no Redis
-extension yet. A Meilisearch update starts with an empty index: run
-`php artisan scout:import` again.
+## Your first Laravel site
 
-## Your projects' databases
+1. On **Sites**, create a project of type Laravel and call it `shop`, or add the folder of
+   an existing project.
+2. Choose **Update hosts file** on the Dashboard, so `shop.test` opens in your browser.
+3. On **Sites**, choose **Trust it**, so HTTPS shows no warning. Windows asks you first.
+4. On **Laravel**, press **Set up project**, or fix the health items one by one.
+5. Under **Processes**, start Vite and the queue, then **Open site**.
 
-The **Database** screen lists each Laravel project with the database its `.env`
-names, and **Edit data** on the Laravel screen opens it. MySQL, MariaDB and
-PostgreSQL databases on Liberty's own servers open in the full editor. A SQLite
-file inside the project opens for browsing, row editing, SQL and CSV, with the
-app still running; **Save a snapshot** first if the data matters. Not for SQLite:
-structure editing, and editing rows of a table without a primary or unique key.
-Databases on other servers and of production projects are not opened.
+![Laravel processes and services for a project](docs/images/laravel.png)
 
-## Command line and coding agents
+## Databases
 
-`liberty-cli.exe php`, `composer` and `artisan` use the PHP of the project folder
-you are in, without changing your PATH. `status`, `start`, `stop`, `restart` and
-`health` talk to the running window. Run it without arguments for the list.
+The **Database** screen lists your servers and the database of each Laravel project.
 
-**Coding agents** on a project's Overview tab adds Liberty's MCP server to the
-project's `.mcp.json` and can install Laravel Boost, pointed at the right PHP.
-Existing agent files are copied to `backupsgents` first. Liberty never writes
-your global agent settings; **Copy settings** is for agents that need that.
+![Editing rows of a project's database](docs/images/database.png)
 
-Through Liberty an agent can see servers, sites, health, process output, queue
-jobs and caught mail, start and stop servers and processes, and save a database
-snapshot. It cannot delete, restore, run SQL, or touch the hosts file,
-certificates or PATH. This limits Liberty's server only: an agent with a terminal,
-or Boost's own database tool, can do more. Requests are accepted only from your
-Windows account, over `127.0.0.1`.
+## PHP
 
-## Build
+![PHP versions and extension switches](docs/images/php.png)
 
-    pnpm --dir ui install
-    cargo build --release -p hosts-helper -p liberty-cli
-    ui\node_modules\.bin\tauri.cmd build
+## Looks
 
-The three programs land in `target\release`. A plain `cargo build` of the app expects
-the interface dev server (`pnpm --dir ui dev`).
+White (default), black and three colourful glass themes, each with an optional background
+photo: one of ten included, or your own.
 
-## Test
+![Theme and background photo settings](docs/images/appearance.png)
 
-    cargo test --workspace
-    pnpm --dir ui check
+More about how each part behaves: **[the guide](docs/guide.md)**.
 
-The tests that run real servers download them into a folder you choose:
+## What Liberty changes on your PC
 
-    $env:LIBERTY_TEST_ROOT = "C:\path\to\scratch"
-    cargo test -p liberty-core --test real -- --ignored --test-threads=1
-    cargo test -p liberty-db --test real -- --ignored --test-threads=1
+Everything is in Liberty's folder except the following. The first three happen only when
+you ask.
 
-## Layout
+| Change | When | Undo |
+|---|---|---|
+| Lines between `# liberty begin` and `# liberty end` in the Windows hosts file (a copy is saved as `hosts.liberty.bak`) | **Update hosts file**; Windows asks for administrator rights | Delete those lines as administrator |
+| A certificate authority in your Windows account's trusted roots | **Trust it** on Sites | **Remove trust** on Sites |
+| PHP added to your user PATH | **Use default PHP in terminals** on PHP | Turn the switch off |
+| Window data such as SQL history in `%LOCALAPPDATA%\dev.liberty.app` | Running Liberty | Delete the folder |
 
-| Path | Contents |
-|------|----------|
-| `crates/core` | downloads, config, services, sites, certificates, PHP, backups |
-| `crates/db` | database editor for MySQL, MariaDB, PostgreSQL and SQLite |
-| `crates/hosts-helper` | the only part that runs with administrator rights |
-| `crates/cli` | `liberty-cli`: command line and MCP server |
-| `src-tauri` | window, tray and the requests the interface can make |
-| `ui` | the interface |
-| `docs/design.md` | the design |
+Inside your projects, Liberty writes only what you apply: `.env` changes, what a fix or
+Artisan command does, and `.mcp.json` if you connect coding agents.
 
-## Not yet verified
+**Database accounts have no password by default.** The servers accept connections from this
+PC only, but any program on it can read the data. Set one under **Servers**.
 
-Never run on a real system: editing the hosts file, trusting the certificate,
-adding PHP to PATH. Not covered by a test: the tray menu, Symfony projects,
-removing packages, adding an extension file, the file pickers, and the app's
-"set password" and "remember password" requests (their parts are tested).
+**To remove Liberty:** use the Undo column above, choose **Quit** in the tray, then delete
+the folder. **The folder holds your databases and the projects in `www`; copy what you want
+to keep first.**
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| The browser cannot find `name.test` | **Update hosts file** on the Dashboard |
+| Certificate warning | **Trust it** on Sites. If Liberty already says trusted but you used it from another folder before, choose **Remove trust**, then **Trust it** |
+| Firefox or Zen still warns | They keep their own list: import `certs\liberty-ca.crt` from Liberty's folder in their certificate settings, instead of accepting the warning |
+| "port 80 is already used by …" | Another program (IIS, XAMPP, Laragon, Herd, another MySQL) has the port. Stop it, or change the port under **Servers** |
+| 502 Bad Gateway | PHP is stopped: **Start all**. Details are under **Logs** |
+| Blank page while Vite runs, with strict security headers | Add `host: 'localhost'` under `server` in `vite.config.js` and allow it in your headers |
 
 ## Known limits
 
-- PostgreSQL loads a whole ad-hoc query result before showing the first 10,000 rows.
-- CSV export writes NULL and empty text the same way.
+- Windows only. No installer and no automatic updates.
+- Not yet tested: adding PHP to PATH, the tray menu, Symfony projects, removing packages
+  and adding your own extension file.
+- No automatic backup before a database moves to a newer patch release. Use **Backup**.
 - Editing a MySQL column drops its comment and `ON UPDATE` rule.
-- No automatic backup before moving a database to a newer patch release (the
-  design asks for one). Use **Backup** first.
-- Xdebug and the Redis extension are the only downloadable ones.
-- No installer or automatic updates.
+- CSV export writes NULL and empty text the same way.
+- PostgreSQL loads a whole query result before showing the first 10,000 rows.
+- Xdebug and the Redis extension are the only extensions Liberty can download.
+
+## Build from source
+
+Needs Rust, Node.js and pnpm. See [development notes](docs/development.md).
+
+```powershell
+pnpm --dir ui install
+cargo build --release -p hosts-helper -p liberty-cli
+ui\node_modules\.bin\tauri.cmd build
+```
+
+The three programs land in `target\release`.
 
 ## License
 
-[GPL-3.0-or-later](LICENSE). The font, photos and icons keep their own terms;
-see [NOTICE.md](NOTICE.md).
+[GPL-3.0-or-later](LICENSE). The font, photos and icons keep their own terms; see
+[NOTICE.md](NOTICE.md). Photo credits are in
+[ui/public/wallpapers](ui/public/wallpapers/README.md).
+
+Liberty is not affiliated with Laravel or with the projects whose servers it downloads.
