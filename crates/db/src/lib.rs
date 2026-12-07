@@ -229,7 +229,7 @@ impl Conn {
                 .port(target.port)
                 .user(&target.user)
                 .dbname(database)
-                .application_name("Devstack")
+                .application_name("Liberty")
                 .connect_timeout(Duration::from_secs(5));
             if !target.password.is_empty() {
                 config.password(&target.password);

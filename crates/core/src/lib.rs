@@ -1,4 +1,4 @@
-//! Devstack engine: everything except the window and the database editor.
+//! Liberty engine: everything except the window and the database editor.
 
 pub mod backup;
 pub mod catalog;

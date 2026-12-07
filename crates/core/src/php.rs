@@ -312,7 +312,7 @@ impl Stack {
             "[Environment]::GetEnvironmentVariable('Path','Machine')",
         ]))?;
         Ok(first_php(&machine).map(|dir| {
-            format!("The PHP in {dir} is on the system PATH and still wins. Remove it there to use Devstack's PHP.")
+            format!("The PHP in {dir} is on the system PATH and still wins. Remove it there to use Liberty's PHP.")
         }))
     }
 }
@@ -329,7 +329,7 @@ mod tests {
 
     #[test]
     fn finds_the_php_that_shadows_ours() {
-        let dir = std::env::temp_dir().join(format!("devstack-php-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("liberty-php-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("php.exe"), "").unwrap();
         let path = format!(r"C:\nowhere;{}", dir.display());

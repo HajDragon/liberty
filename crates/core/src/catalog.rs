@@ -248,7 +248,7 @@ mod tests {
 
     #[test]
     fn extract_strips_top_folder_and_rejects_escapes() {
-        let dir = std::env::temp_dir().join(format!("devstack-zip-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("liberty-zip-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let make = |file: &str, entries: &[&str]| {

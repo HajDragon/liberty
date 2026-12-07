@@ -18,7 +18,7 @@ use std::{
 };
 
 pub const DATABASES: [&str; 3] = ["mysql", "mariadb", "postgres"];
-const PG_MARK: &str = "# devstack include";
+const PG_MARK: &str = "# liberty include";
 
 #[derive(Serialize)]
 pub struct Status {
@@ -364,7 +364,7 @@ impl Stack {
             let _ = fs::remove_dir_all(&data);
             return Err(e.context("could not create the database folder"));
         }
-        write_atomic(&data.join("devstack-version"), version)
+        write_atomic(&data.join("liberty-version"), version)
     }
 
     fn init_postgres(&self, version: &str, conf: &Path) -> Result<()> {
@@ -384,7 +384,7 @@ impl Stack {
                 let _ = fs::remove_dir_all(&data);
                 return Err(e.context("could not create the database folder"));
             }
-            write_atomic(&data.join("devstack-version"), version)?;
+            write_atomic(&data.join("liberty-version"), version)?;
         }
         // Rewritten each time so a moved folder keeps working.
         let main = data.join("postgresql.conf");
@@ -632,7 +632,7 @@ impl Stack {
         Ok(fs::read_to_string(file)?)
     }
 
-    /// The file Devstack writes, shown read-only.
+    /// The file Liberty writes, shown read-only.
     pub fn read_generated(&self, id: &str) -> Result<String> {
         let s = self.settings();
         let version = self.need_version(&s, id)?;
@@ -790,7 +790,7 @@ impl Stack {
 
 /// A data folder written by a newer patch release must not be opened by an older one.
 fn guard_downgrade(data: &Path, version: &str) -> Result<()> {
-    let marker = data.join("devstack-version");
+    let marker = data.join("liberty-version");
     let Ok(last) = fs::read_to_string(&marker) else {
         return Ok(());
     };

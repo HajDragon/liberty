@@ -70,7 +70,7 @@
     <section class="glass card row between">
       <div class="grow">
         <h3>.test names need updating</h3>
-        <p class="muted small">Windows will ask for permission to edit the hosts file. Only Devstack's own lines change.</p>
+        <p class="muted small">Windows will ask for permission to edit the hosts file. Only Liberty's own lines change.</p>
       </div>
       <button disabled={app.busy.hosts} onclick={() => act('hosts', () => api('sync_hosts'), 'Hosts file updated')}>Update hosts file</button>
     </section>

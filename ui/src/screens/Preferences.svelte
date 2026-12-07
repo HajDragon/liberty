@@ -21,22 +21,22 @@
   <section class="glass card col">
     <h2>Behaviour</h2>
     <div class="row between">
-      <span>Start enabled services when Devstack opens</span>
+      <span>Start enabled services when Liberty opens</span>
       <Toggle checked={o.autostart} label="Start services on open" onchange={(v) => act('auto', () => api('set_autostart', { enabled: v }))} />
     </div>
-    <p class="muted small">Closing the window keeps Devstack in the tray. Choose Quit there to stop everything.</p>
+    <p class="muted small">Closing the window keeps Liberty in the tray. Choose Quit there to stop everything.</p>
   </section>
 
   <section class="glass card col">
     <h2>Folder</h2>
     <code>{o.root}</code>
-    <p class="muted small">Everything lives here: servers, data, settings and your sites. Move the whole folder to move Devstack.</p>
+    <p class="muted small">Everything lives here: servers, data, settings and your sites. Move the whole folder to move Liberty.</p>
     <div class="row"><button onclick={() => act('open', () => api('open', { what: 'folder' }))}>Open folder</button></div>
   </section>
 
   <section class="glass card">
     <h2>About</h2>
-    <p>Devstack 0.1.0, a local web development stack.</p>
+    <p>Liberty 0.1.0, a local web development stack.</p>
     <p class="muted small">Interface font: Libron by Nico Verbruggen, SIL Open Font License. Servers are downloaded from their own projects under their own licences.</p>
   </section>
 </div>

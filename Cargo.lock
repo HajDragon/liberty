@@ -1004,50 +1004,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "devstack"
-version = "0.1.0"
-dependencies = [
- "devstack-core",
- "devstack-db",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-single-instance",
-]
-
-[[package]]
-name = "devstack-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "rcgen",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "time",
- "toml",
- "ureq",
- "windows-sys 0.101.0",
- "zip",
-]
-
-[[package]]
-name = "devstack-db"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "csv",
- "devstack-core",
- "mysql",
- "postgres",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1800,7 +1756,7 @@ dependencies = [
 name = "hosts-helper"
 version = "0.1.0"
 dependencies = [
- "devstack-core",
+ "liberty-core",
 ]
 
 [[package]]
@@ -2380,6 +2336,50 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "328c4789d42200f1eeec05bd86c9c13c7f091d2ba9a6ea35acdf51f31bc0f043"
 dependencies = [
  "pkg-config",
+]
+
+[[package]]
+name = "liberty"
+version = "0.1.0"
+dependencies = [
+ "liberty-core",
+ "liberty-db",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-single-instance",
+]
+
+[[package]]
+name = "liberty-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "rcgen",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "time",
+ "toml",
+ "ureq",
+ "windows-sys 0.101.0",
+ "zip",
+]
+
+[[package]]
+name = "liberty-db"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "csv",
+ "liberty-core",
+ "mysql",
+ "postgres",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

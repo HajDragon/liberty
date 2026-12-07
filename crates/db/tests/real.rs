@@ -1,8 +1,8 @@
 //! The database editor against real servers. Run with:
-//! DEVSTACK_TEST_ROOT=<folder> cargo test -p devstack-db --test real -- --ignored --test-threads=1
+//! LIBERTY_TEST_ROOT=<folder> cargo test -p liberty-db --test real -- --ignored --test-threads=1
 
-use devstack_core::{catalog, Stack};
-use devstack_db::{statements, Action, Change, Conn, Page, Target};
+use liberty_core::{catalog, Stack};
+use liberty_db::{statements, Action, Change, Conn, Page, Target};
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf, thread, time::Duration};
 
@@ -13,7 +13,7 @@ fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
 }
 
 fn run(conn: &mut Conn, engine: &str, change: Value) {
-    let dialect = devstack_db::Dialect::of(engine);
+    let dialect = liberty_db::Dialect::of(engine);
     for sql in statements(dialect, &from::<Action>(change)).unwrap() {
         conn.query(&sql, 1).unwrap_or_else(|e| panic!("{engine}: {e:#}\n{sql}"));
     }
@@ -30,7 +30,7 @@ fn target(engine: &str, port: u16, password: &str, database: &str) -> Target {
 }
 
 fn editor(engine: &str, version: &str) {
-    let root = PathBuf::from(std::env::var("DEVSTACK_TEST_ROOT").expect("set DEVSTACK_TEST_ROOT"));
+    let root = PathBuf::from(std::env::var("LIBERTY_TEST_ROOT").expect("set LIBERTY_TEST_ROOT"));
     let stack = Stack::open(root.clone()).unwrap();
     let package = catalog::packages().into_iter().find(|p| p.service == engine && p.version == version).unwrap();
     catalog::install(&stack.root, &package, &|_, _| {}).unwrap();
@@ -99,7 +99,7 @@ fn exercise(stack: &Stack, engine: &str, port: u16) {
     let alice = all.rows[0][at("id")].clone().unwrap();
 
     // Filters treat % and _ as ordinary characters.
-    let filtered = |db: &mut Conn, op: &str, value: &str| db.count(schema, "people", &from::<Vec<devstack_db::Filter>>(json!([{"column":"name","op":op,"value":value}]))).unwrap();
+    let filtered = |db: &mut Conn, op: &str, value: &str| db.count(schema, "people", &from::<Vec<liberty_db::Filter>>(json!([{"column":"name","op":op,"value":value}]))).unwrap();
     assert_eq!(filtered(&mut db, "contains", "%_"), 1);
     assert_eq!(filtered(&mut db, "eq", "bob"), 1);
     assert_eq!(filtered(&mut db, "starts", "ali"), 1);
@@ -181,12 +181,12 @@ fn exercise(stack: &Stack, engine: &str, port: u16) {
     }
     drop(Conn::open(&target(engine, port, "", "")).unwrap());
 
-    // A password set while the server runs must not stop Devstack from stopping it.
+    // A password set while the server runs must not stop Liberty from stopping it.
     drop((admin, db));
     let mut admin = Conn::open(&target(engine, port, "", "")).unwrap();
     run(&mut admin, engine, json!({"action":"set_password","user":root_user,"host":"localhost","password":"s3cret"}));
     drop(admin);
-    let stored = devstack_core::util::protect("s3cret").unwrap();
+    let stored = liberty_core::util::protect("s3cret").unwrap();
     stack.update(|s| s.server_mut(engine).unwrap().password = stored).unwrap();
     if pg {
         stack.set_postgres_auth(true).unwrap();
@@ -240,7 +240,7 @@ fn postgres_editor() {
 #[test]
 #[ignore]
 fn copy_between_mysql_and_mariadb() {
-    let root = PathBuf::from(std::env::var("DEVSTACK_TEST_ROOT").expect("set DEVSTACK_TEST_ROOT"));
+    let root = PathBuf::from(std::env::var("LIBERTY_TEST_ROOT").expect("set LIBERTY_TEST_ROOT"));
     let stack = Stack::open(root).unwrap();
     stack
         .update(|s| {

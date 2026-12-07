@@ -42,7 +42,7 @@
   async function add() {
     const ok = await ask({
       title: 'Add an extension file',
-      body: 'An extension is program code that runs as you, and Devstack cannot verify this file. Only add DLLs you trust, built for this PHP series (64-bit, non-thread-safe).',
+      body: 'An extension is program code that runs as you, and Liberty cannot verify this file. Only add DLLs you trust, built for this PHP series (64-bit, non-thread-safe).',
       confirm: 'Choose file',
     });
     if (ok === null) return;
@@ -67,7 +67,7 @@
       <span class="row small">Use default PHP in terminals
         <Toggle checked={app.overview!.php_in_path} label="Add the default PHP to your PATH" disabled={!versions.length}
           onchange={async (v) => {
-            const ok = !v || (await ask({ title: 'Change your PATH?', body: 'Devstack adds its default PHP folder to your user PATH. New terminals will use it. Switching this off removes it again.', confirm: 'Add to PATH' })) !== null;
+            const ok = !v || (await ask({ title: 'Change your PATH?', body: 'Liberty adds its default PHP folder to your user PATH. New terminals will use it. Switching this off removes it again.', confirm: 'Add to PATH' })) !== null;
             if (ok) act('path', async () => {
               const warning = await api<string | null>('php_in_terminal', { enabled: v });
               toast(warning ?? 'PATH updated; open a new terminal', !!warning);

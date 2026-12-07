@@ -1,11 +1,11 @@
-//! The Devstack block inside the Windows hosts file.
+//! The Liberty block inside the Windows hosts file.
 
 use crate::sites::valid_name;
 use anyhow::{bail, Context, Result};
 use std::{fs, path::{Path, PathBuf}};
 
-const BEGIN: &str = "# devstack begin";
-const END: &str = "# devstack end";
+const BEGIN: &str = "# liberty begin";
+const END: &str = "# liberty end";
 
 pub fn system_path() -> PathBuf {
     let windows = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
@@ -77,7 +77,7 @@ pub fn apply(path: &Path, hosts: &[String]) -> Result<()> {
     let content = fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
     let new = rewrite(&content, hosts)?;
     let mut backup = path.as_os_str().to_owned();
-    backup.push(".devstack.bak");
+    backup.push(".liberty.bak");
     fs::write(&backup, &content).context("could not back up the hosts file")?;
     fs::write(path, new).with_context(|| format!("write {}", path.display()))
 }
@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn unterminated_block_loses_nothing() {
-        let broken = "# devstack begin\r\n10.0.0.1 nas\r\n";
+        let broken = "# liberty begin\r\n10.0.0.1 nas\r\n";
         assert!(rewrite(broken, &[]).unwrap().contains("10.0.0.1 nas"));
     }
 

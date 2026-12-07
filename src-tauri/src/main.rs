@@ -3,7 +3,7 @@
 mod api;
 
 use api::App;
-use devstack_core::Stack;
+use liberty_core::Stack;
 use serde_json::Value;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tauri::{
@@ -52,13 +52,13 @@ fn quit(app: AppHandle) {
 }
 
 fn main() {
-    let root = std::env::var_os("DEVSTACK_ROOT").map(PathBuf::from).unwrap_or_else(exe_dir);
+    let root = std::env::var_os("LIBERTY_ROOT").map(PathBuf::from).unwrap_or_else(exe_dir);
     let stack = match Stack::open(root) {
         Ok(stack) => stack,
         Err(e) => {
-            devstack_core::util::command("mshta")
+            liberty_core::util::command("mshta")
                 .arg(format!(
-                    "javascript:alert('Devstack could not start: {}');close()",
+                    "javascript:alert('Liberty could not start: {}');close()",
                     format!("{e:#}").replace(['\'', '\\', '\n', '\r'], " ")
                 ))
                 .status()
@@ -78,13 +78,13 @@ fn main() {
         .manage(state.clone())
         .invoke_handler(tauri::generate_handler![api])
         .setup(move |app| {
-            let open = MenuItem::with_id(app, "open", "Open Devstack", true, None::<&str>)?;
+            let open = MenuItem::with_id(app, "open", "Open Liberty", true, None::<&str>)?;
             let start = MenuItem::with_id(app, "start", "Start all", true, None::<&str>)?;
             let stop = MenuItem::with_id(app, "stop", "Stop all", true, None::<&str>)?;
             let exit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &start, &stop, &exit])?;
             let mut tray = TrayIconBuilder::new()
-                .tooltip("Devstack")
+                .tooltip("Liberty")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| {

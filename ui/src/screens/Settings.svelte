@@ -119,7 +119,7 @@
   async function remember() {
     const value = await ask({
       title: 'Enter the current password',
-      body: 'Use this if the server already has a password Devstack does not know, for example after moving to another PC.',
+      body: 'Use this if the server already has a password Liberty does not know, for example after moving to another PC.',
       confirm: 'Remember',
       input: { label: 'Current password', value: '', password: true },
     });
@@ -176,7 +176,7 @@
                   onchange={(e) => act('config', () => api('set_https_port', { port: +e.currentTarget.value }), 'HTTPS port changed')} />
               </label>
               <div class="option">
-                <span>I manage nginx.conf myself<small class="muted">Devstack stops rewriting the main file.</small></span>
+                <span>I manage nginx.conf myself<small class="muted">Liberty stops rewriting the main file.</small></span>
                 <Toggle checked={takeover} label="Manage nginx.conf myself"
                   onchange={(v) => { takeover = v; act('config', () => api('save_config', { id, values: $state.snapshot(saved), port: savedPort, takeover: v })); }} />
               </div>
@@ -243,14 +243,14 @@
     {:else if tab === 'custom'}
       <section class="glass card col editor">
         <div class="row between">
-          <span class="muted small">Your own lines. Devstack never rewrites this file; a rejected save is undone.</span>
+          <span class="muted small">Your own lines. Liberty never rewrites this file; a rejected save is undone.</span>
           <button class="primary" disabled={custom === savedCustom || app.busy.config} onclick={saveCustom}>Save and apply</button>
         </div>
         <div class="grow"><Code bind:value={custom} label="Custom configuration" /></div>
       </section>
     {:else}
       <section class="glass card col editor">
-        <span class="muted small">Written by Devstack from your settings. Read only.</span>
+        <span class="muted small">Written by Liberty from your settings. Read only.</span>
         <div class="grow">{#key id + generated}<Code value={generated} readonly label="Generated configuration" />{/key}</div>
       </section>
     {/if}

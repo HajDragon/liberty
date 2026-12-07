@@ -1,4 +1,4 @@
-# Devstack
+# Liberty
 
 A local web development stack for Windows: Nginx, PHP, MySQL, with MariaDB and
 PostgreSQL as alternatives, `.test` sites with HTTPS, and a database editor.
@@ -6,8 +6,8 @@ Rust engine, Tauri window, Svelte interface.
 
 ## Run it
 
-Put `devstack.exe` and `hosts-helper.exe` in an empty folder and start
-`devstack.exe`. Everything (servers, data, settings, sites) is kept in that
+Put `liberty.exe` and `hosts-helper.exe` in an empty folder and start
+`liberty.exe`. Everything (servers, data, settings, sites) is kept in that
 folder. On the Dashboard choose **Install** to download the default stack, then
 **Start all**.
 
@@ -31,9 +31,9 @@ the interface dev server (`pnpm --dir ui dev`).
 
 The tests that run real servers download them into a folder you choose:
 
-    $env:DEVSTACK_TEST_ROOT = "C:\path\to\scratch"
-    cargo test -p devstack-core --test real -- --ignored --test-threads=1
-    cargo test -p devstack-db --test real -- --ignored --test-threads=1
+    $env:LIBERTY_TEST_ROOT = "C:\path\to\scratch"
+    cargo test -p liberty-core --test real -- --ignored --test-threads=1
+    cargo test -p liberty-db --test real -- --ignored --test-threads=1
 
 ## Layout
 

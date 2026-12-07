@@ -1,7 +1,7 @@
 //! Every request from the window arrives here with typed arguments.
 
-use devstack_core::{anyhow, bail, catalog, certs, config, projects, settings::Site, util, Context, Result, Stack};
-use devstack_db::{statements, Action, Canceller, Change, Conn, Dialect, Filter, Page, Target};
+use liberty_core::{anyhow, bail, catalog, certs, config, projects, settings::Site, util, Context, Result, Stack};
+use liberty_db::{statements, Action, Canceller, Change, Conn, Dialect, Filter, Page, Target};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::{
@@ -142,7 +142,7 @@ impl App {
                     stack.php_remove(&version)?;
                 } else {
                     let active = stack.version(&service).as_deref() == Some(version.as_str());
-                    if active && stack.services.state(&service).0 == devstack_core::services::State::Running {
+                    if active && stack.services.state(&service).0 == liberty_core::services::State::Running {
                         bail!("stop the service before removing the version in use");
                     }
                     catalog::uninstall(&stack.root, &service, &version)?;
@@ -156,7 +156,7 @@ impl App {
                     let id = format!("php:{series}");
                     json!(stack.apply(&id, |s| s.php.entry(series).or_default().version = version)?)
                 } else {
-                    let running = stack.services.state(&service).0 == devstack_core::services::State::Running;
+                    let running = stack.services.state(&service).0 == liberty_core::services::State::Running;
                     if running {
                         stack.stop(&service, false)?;
                     }
@@ -427,7 +427,7 @@ impl App {
         Ok(Value::Null)
     }
 
-    /// Change the root/postgres password and remember it, so Devstack keeps control.
+    /// Change the root/postgres password and remember it, so Liberty keeps control.
     fn set_admin_password(&self, engine: &str, password: &str) -> Result<Value> {
         let mut conn = Conn::open(&self.target(engine, "")?)?;
         let (user, hosts): (&str, Vec<String>) = if engine == "postgres" {

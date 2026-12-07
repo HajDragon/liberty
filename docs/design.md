@@ -1,4 +1,4 @@
-# Devstack: design (working name)
+# Liberty: design (working name)
 
 A Windows app, written in Rust with Tauri, that runs a local web development stack. This document is the design only. No code exists yet.
 
@@ -59,8 +59,8 @@ Replace Laragon with an app you own: start the stack with one click, open `mypro
 ### Folder layout
 
 ```
-devstack/
-  devstack.exe  hosts-helper.exe
+liberty/
+  liberty.exe  hosts-helper.exe
   bin/<service>/<version>/      downloaded software
   data/<engine>/<series>/       database files, e.g. data/mysql/8.4
   config/settings.toml          what the menus save
@@ -99,7 +99,7 @@ Each service has one state: `stopped → starting → running → stopping`, or 
 - Per site: name, folder, web root, PHP version, HTTPS on/off, extra Nginx lines.
 - Folder names that are not valid host names are shown with a suggested name.
 
-**Hosts file.** Windows has no wildcard entries, so each name is written individually. At each start and after each site change, the app compares the block with its site list (so a moved folder on a new PC is repaired). `hosts-helper.exe` runs with a UAC prompt only when they differ. It edits only a block between `# devstack begin` and `# devstack end`, backs the file up first, and checks input itself: only valid names ending `.test`, only pointing to `127.0.0.1`. Several new sites are batched into one prompt.
+**Hosts file.** Windows has no wildcard entries, so each name is written individually. At each start and after each site change, the app compares the block with its site list (so a moved folder on a new PC is repaired). `hosts-helper.exe` runs with a UAC prompt only when they differ. It edits only a block between `# liberty begin` and `# liberty end`, backs the file up first, and checks input itself: only valid names ending `.test`, only pointing to `127.0.0.1`. Several new sites are batched into one prompt.
 
 **HTTPS.** The app creates its own certificate authority, limited by name constraints to `.test`, and one certificate per site. Trusting it is a separate, explained step that you confirm, with a "Remove" button. The private key is encrypted for your Windows account. On a new PC the app makes a new authority. Firefox may need its own setting.
 
@@ -257,7 +257,7 @@ Each stage gets its own implementation plan. Stage 3 is the largest.
 
 You chose Tauri, the stack, `.test` sites, the settings menus and the editor. These were not your decisions, so change any of them:
 
-- Name "Devstack"; Svelte for the screens.
+- Name "Liberty"; Svelte for the screens.
 - Database accounts have no password by default, loopback only.
 - Ports as in section 4; 4 PHP workers; 10,000-row result cap.
 - Administrator prompt when the hosts file needs changing, rather than a background Windows service.

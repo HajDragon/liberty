@@ -1,5 +1,5 @@
 {
-  "name": "devstack-ui",
+  "name": "liberty-ui",
   "private": true,
   "type": "module",
   "scripts": {

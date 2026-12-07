@@ -104,7 +104,7 @@
           {/each}
         </tbody>
       </table>
-      <p class="muted small">Change the administrator password on the Servers screen, so Devstack keeps control of the server.</p>
+      <p class="muted small">Change the administrator password on the Servers screen, so Liberty keeps control of the server.</p>
     {:else if view === 'processes' && grid}
       <Grid columns={grid.columns} rows={grid.rows} />
     {:else if view === 'variables'}

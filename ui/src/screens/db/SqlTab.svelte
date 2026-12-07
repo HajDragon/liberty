@@ -21,8 +21,8 @@
   let error = $state('');
   let running = $state('');
   let ran = $state('');
-  let history = $state<string[]>(read('devstack.history'));
-  let saved = $state<Saved[]>(read('devstack.saved'));
+  let history = $state<string[]>(read('liberty.history'));
+  let saved = $state<Saved[]>(read('liberty.saved'));
   let side = $state<'' | 'history' | 'saved'>('');
 
   const language = $derived(ctx.engine === 'postgres' ? 'postgres' : 'mysql');
@@ -41,7 +41,7 @@
       ran = statement;
       shown = Math.max(0, results.findLastIndex((r) => r.columns.length > 0));
       history = [sql, ...history.filter((h) => h !== sql)].slice(0, 100);
-      localStorage.setItem('devstack.history', JSON.stringify(history));
+      localStorage.setItem('liberty.history', JSON.stringify(history));
     } catch (e) {
       results = [];
       error = String(e);
@@ -56,11 +56,11 @@
     const name = await ask({ title: 'Save query', body: 'Saved queries are kept on this PC.', confirm: 'Save', input: { label: 'Name', value: '' } });
     if (!name) return;
     saved = [{ name, sql: text }, ...saved.filter((s) => s.name !== name)];
-    localStorage.setItem('devstack.saved', JSON.stringify(saved));
+    localStorage.setItem('liberty.saved', JSON.stringify(saved));
   }
   function forget(name: string) {
     saved = saved.filter((s) => s.name !== name);
-    localStorage.setItem('devstack.saved', JSON.stringify(saved));
+    localStorage.setItem('liberty.saved', JSON.stringify(saved));
   }
 
   async function exportCsv() {

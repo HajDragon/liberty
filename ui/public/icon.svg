@@ -1,1 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c8cff"/><stop offset="1" stop-color="#36d6c3"/></linearGradient></defs><rect x="24" y="24" width="464" height="464" rx="120" fill="url(#g)"/><g fill="#fff"><rect x="128" y="140" width="256" height="56" rx="28" opacity=".95"/><rect x="128" y="228" width="256" height="56" rx="28" opacity=".75"/><rect x="128" y="316" width="256" height="56" rx="28" opacity=".55"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c8cff"/><stop offset="1" stop-color="#36d6c3"/></linearGradient></defs>
+  <rect x="24" y="24" width="464" height="464" rx="120" fill="url(#g)"/>
+  <!-- Liberty's torch: the handle is the stack (web server, PHP, database). -->
+  <path fill="#fff" d="M262 62c8 46 74 70 74 134 0 45-36 74-80 74s-80-29-80-74c0-34 20-56 38-74 2 22 10 36 24 42-8-46 2-76 24-102z"/>
+  <g fill="#fff">
+    <rect x="152" y="292" width="208" height="42" rx="21"/>
+    <rect x="174" y="348" width="164" height="42" rx="21" opacity=".8"/>
+    <rect x="196" y="404" width="120" height="42" rx="21" opacity=".6"/>
+  </g>
+</svg>

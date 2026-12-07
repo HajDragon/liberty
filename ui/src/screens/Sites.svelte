@@ -49,7 +49,7 @@
   async function remove(row: Row) {
     const ok = await ask({
       title: `Remove ${row.info.name}.test?`,
-      body: 'Devstack forgets this site and its options. Your files stay where they are.',
+      body: 'Liberty forgets this site and its options. Your files stay where they are.',
       confirm: 'Remove', danger: true,
     });
     if (ok !== null && (await act('site', () => api('remove_site', { name: row.info.name })))) load();
@@ -81,7 +81,7 @@
       <button class="primary" onclick={() => (project = { name: '', kind: 'php' })}>+ New project</button>
       <button onclick={addFolder}>Add folder</button>
       <button disabled={app.busy.site} onclick={() => act('site', () => api('refresh_sites'), 'Sites reloaded').then(load)}>Rescan</button>
-      <button onclick={() => open('folder')}>Open Devstack folder</button>
+      <button onclick={() => open('folder')}>Open Liberty folder</button>
     </div>
   </header>
 

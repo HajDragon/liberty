@@ -216,7 +216,7 @@ pub fn statements(d: Dialect, action: &Action) -> Result<Vec<String>> {
         }
         DropUser { user, host } => {
             if user == "root" || user == "postgres" {
-                bail!("Devstack needs the {user} account");
+                bail!("Liberty needs the {user} account");
             }
             vec![match d {
                 MySql => format!("DROP USER {}", account(user, host)),

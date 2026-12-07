@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Devstack",
+  "productName": "Liberty",
   "version": "0.1.0",
-  "identifier": "dev.devstack.app",
+  "identifier": "dev.liberty.app",
   "build": {
     "frontendDist": "../ui/dist",
     "devUrl": "http://localhost:5173",
@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "label": "main", "title": "Devstack", "width": 1240, "height": 800, "minWidth": 960, "minHeight": 620, "transparent": true, "windowEffects": { "effects": ["mica"] } }
+      { "label": "main", "title": "Liberty", "width": 1240, "height": 800, "minWidth": 960, "minHeight": 620, "transparent": true, "windowEffects": { "effects": ["mica"] } }
     ],
     "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost" }
   },

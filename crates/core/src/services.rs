@@ -165,7 +165,7 @@ impl Supervisor {
     }
 
     fn record_file(&self, id: &str) -> PathBuf {
-        self.root.run().join(format!("{}.devstack", id.replace(':', "-")))
+        self.root.run().join(format!("{}.liberty", id.replace(':', "-")))
     }
 
     pub fn state(&self, id: &str) -> (State, String, Option<u32>) {
@@ -342,7 +342,7 @@ impl Supervisor {
             if let Some(pid) = proc.pid {
                 if process_path(pid).is_none() {
                     proc.state = State::Stopped;
-                    proc.message = "stopped outside Devstack".into();
+                    proc.message = "stopped outside Liberty".into();
                     proc.pid = None;
                 }
                 continue;

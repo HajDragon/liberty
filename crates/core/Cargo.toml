@@ -1,5 +1,5 @@
 [package]
-name = "devstack-core"
+name = "liberty-core"
 version = "0.1.0"
 edition = "2021"
 

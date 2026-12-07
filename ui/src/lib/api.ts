@@ -8,7 +8,7 @@ export async function api<T = any>(method: string, args: Record<string, unknown>
   if (native) return invoke<T>('api', { method, args });
   // Browser preview during development only; never part of the built app.
   if (import.meta.env.DEV) return (await import('./mock')).mock(method, args) as T;
-  throw new Error('Open this screen inside the Devstack app.');
+  throw new Error('Open this screen inside the Liberty app.');
 }
 
 export type Progress = { service: string; version: string; done: number; total: number };

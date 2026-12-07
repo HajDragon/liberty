@@ -8,7 +8,7 @@ use rcgen::{
 };
 use std::{fs, path::PathBuf};
 
-pub const CA_NAME: &str = "Devstack Local CA";
+pub const CA_NAME: &str = "Liberty Local CA";
 
 fn ca_params() -> CertificateParams {
     let mut p = CertificateParams::default();
@@ -32,12 +32,12 @@ fn ca_params() -> CertificateParams {
 }
 
 pub fn ca_cert_path(root: &Root) -> PathBuf {
-    root.certs().join("devstack-ca.crt")
+    root.certs().join("liberty-ca.crt")
 }
 
 /// Load the authority key, creating a new authority if this account cannot read it.
 fn ca_key(root: &Root) -> Result<KeyPair> {
-    let key_file = root.certs().join("devstack-ca.key.dpapi");
+    let key_file = root.certs().join("liberty-ca.key.dpapi");
     if let Ok(stored) = fs::read_to_string(&key_file) {
         if let Ok(pem) = unprotect(stored.trim()) {
             if ca_cert_path(root).exists() {
@@ -96,6 +96,8 @@ pub fn trust(root: &Root) -> Result<()> {
     ca_key(root)?;
     run(command("certutil").args(["-user", "-addstore", "Root"]).arg(ca_cert_path(root)))
         .context("the certificate was not added")?;
+    // The app's earlier name left its own authority behind; Windows asks before removing it.
+    let _ = run(command("certutil").args(["-user", "-delstore", "Root", "Devstack Local CA"]));
     Ok(())
 }
 
@@ -110,7 +112,7 @@ mod tests {
 
     #[test]
     fn creates_authority_once_and_site_certificates() {
-        let root = Root(std::env::temp_dir().join(format!("devstack-certs-{}", std::process::id())));
+        let root = Root(std::env::temp_dir().join(format!("liberty-certs-{}", std::process::id())));
         let (crt, key) = site_cert(&root, "shop").unwrap();
         let ca = fs::read_to_string(ca_cert_path(&root)).unwrap();
         assert!(fs::read_to_string(&crt).unwrap().contains("BEGIN CERTIFICATE"));

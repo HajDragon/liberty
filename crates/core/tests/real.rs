@@ -1,12 +1,12 @@
 //! Tests against real server programs. Run with:
-//! DEVSTACK_TEST_ROOT=<folder> cargo test -p devstack-core --test real -- --ignored --test-threads=1
+//! LIBERTY_TEST_ROOT=<folder> cargo test -p liberty-core --test real -- --ignored --test-threads=1
 //! Downloads are cached in <folder>/downloads. Nothing outside <folder> is touched.
 
-use devstack_core::{catalog, config, settings::Site, util, Stack};
+use liberty_core::{catalog, config, settings::Site, util, Stack};
 use std::{fs, path::PathBuf};
 
 fn root() -> PathBuf {
-    PathBuf::from(std::env::var("DEVSTACK_TEST_ROOT").expect("set DEVSTACK_TEST_ROOT"))
+    PathBuf::from(std::env::var("LIBERTY_TEST_ROOT").expect("set LIBERTY_TEST_ROOT"))
 }
 
 fn open() -> Stack {
@@ -56,7 +56,7 @@ fn web_stack_serves_a_site_over_https() {
         assert!(errors.iter().all(|e| e.starts_with("MySQL")), "{errors:?}");
         stack.start("php:8.5").unwrap();
         stack.start("nginx").unwrap();
-        let ca = devstack_core::certs::ca_cert_path(&stack.root).display().to_string();
+        let ca = liberty_core::certs::ca_cert_path(&stack.root).display().to_string();
         let https = |path: &str| {
             curl(&[
                 "--ssl-revoke-best-effort",
@@ -141,7 +141,7 @@ fn database_cycle(id: &str, version: &str, client: &str, query: &[&str], table: 
 
         // A new app session takes over the running database.
         let second = Stack::open(root()).unwrap();
-        assert_eq!(second.services.state(id).0, devstack_core::services::State::Running);
+        assert_eq!(second.services.state(id).0, liberty_core::services::State::Running);
     }));
     stack.stop(id, false).unwrap();
     assert!(!util::port_open(port), "{id} still listening");
@@ -201,10 +201,10 @@ fn projects_and_mail() {
         assert!(laravel.contains("Laravel"), "{}", &laravel[..laravel.len().min(2000)]);
 
         // PHP mail() lands in Mailpit.
-        fs::write(stack.root.www().join("t-plain/index.php"), "<?php var_export(mail('to@example.test', 'devstack mail test', 'hi'));").unwrap();
+        fs::write(stack.root.www().join("t-plain/index.php"), "<?php var_export(mail('to@example.test', 'liberty mail test', 'hi'));").unwrap();
         assert_eq!(page("t-plain", "/"), "true");
         let inbox = curl(&["http://127.0.0.1:18025/api/v1/messages"]);
-        assert!(inbox.contains("devstack mail test"), "{inbox}");
+        assert!(inbox.contains("liberty mail test"), "{inbox}");
     }));
     let stop = stack.stop_all();
     for name in names {

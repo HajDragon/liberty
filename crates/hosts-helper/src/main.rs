@@ -10,7 +10,7 @@ fn main() {
     if args.is_empty() {
         std::process::exit(2);
     }
-    if let Err(e) = devstack_core::hosts::apply(&devstack_core::hosts::system_path(), &hosts) {
+    if let Err(e) = liberty_core::hosts::apply(&liberty_core::hosts::system_path(), &hosts) {
         eprintln!("{e:#}");
         std::process::exit(1);
     }

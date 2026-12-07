@@ -72,7 +72,7 @@
 
 <div class="shell">
   <nav class="glass" aria-label="Main">
-    <div class="brand"><img src="/icon.svg" alt="" width="30" height="30" /><span>Devstack</span></div>
+    <div class="brand"><img src="/icon.svg" alt="" width="30" height="30" /><span>Liberty</span></div>
     {#each pages as [id, label, path]}
       <button class="ghost" class:on={app.page === id} aria-current={app.page === id ? 'page' : undefined} aria-label={label} title={label} onclick={() => go(id)}>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d={path} /></svg>

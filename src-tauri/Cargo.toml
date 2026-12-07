@@ -1,5 +1,5 @@
 [package]
-name = "devstack"
+name = "liberty"
 version = "0.1.0"
 edition = "2021"
 
@@ -8,8 +8,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
-devstack-core = { path = "../crates/core" }
-devstack-db = { path = "../crates/db" }
+liberty-core = { path = "../crates/core" }
+liberty-db = { path = "../crates/db" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-dialog = "2.9.0"
