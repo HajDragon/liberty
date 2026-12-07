@@ -105,7 +105,7 @@ fn web_stack_serves_a_site_over_https() {
     result.unwrap();
 }
 
-fn database_cycle(id: &str, version: &str, client: &str, query: &[&str]) {
+fn database_cycle(id: &str, version: &str, client: &str, query: &[&str], table: &str, setup: &str) {
     let stack = open();
     install(&stack, id, version);
     stack.update(|s| s.server_mut(id).unwrap().enabled = true).unwrap();
@@ -119,23 +119,25 @@ fn database_cycle(id: &str, version: &str, client: &str, query: &[&str]) {
             args.push(statement.into());
             util::run(util::command(&exe).args(&args)).unwrap()
         };
-        sql("DROP TABLE IF EXISTS keep_me");
-        sql("CREATE TABLE keep_me (v int)");
-        sql("INSERT INTO keep_me VALUES (4242)");
+        sql(setup);
+        sql(&format!("DROP TABLE IF EXISTS {table}"));
+        sql(&format!("CREATE TABLE {table} (v int)"));
+        sql(&format!("INSERT INTO {table} VALUES (4242)"));
+        let read = format!("SELECT v FROM {table}");
 
         // A rejected setting changes nothing and leaves the server running.
         let bad = stack.apply(id, |s| {
             s.server_mut(id).unwrap().values.insert("max_connections".into(), "lots".into());
         });
         assert!(bad.is_err(), "{id} accepted a bad value");
-        assert!(sql("SELECT v FROM keep_me").contains("4242"));
+        assert!(sql(&read).contains("4242"));
 
         // A good one restarts it and the data survives.
         stack.apply(id, |s| {
             s.server_mut(id).unwrap().values.insert("max_connections".into(), "77".into());
         })
-        .unwrap();
-        assert!(sql("SELECT v FROM keep_me").contains("4242"));
+        .unwrap_or_else(|e| panic!("{e:#}"));
+        assert!(sql(&read).contains("4242"));
 
         // A new app session takes over the running database.
         let second = Stack::open(root()).unwrap();
@@ -146,8 +148,23 @@ fn database_cycle(id: &str, version: &str, client: &str, query: &[&str]) {
     result.unwrap();
 }
 
+const MY: [&str; 7] = ["--no-defaults", "-h127.0.0.1", "-P{port}", "-uroot", "-N", "--protocol=tcp", "-e"];
+
 #[test]
 #[ignore]
 fn mysql_keeps_data() {
-    database_cycle("mysql", "8.4.13", "bin/mysql.exe", &["--no-defaults", "-h127.0.0.1", "-P{port}", "-uroot", "-N", "-e", "CREATE DATABASE IF NOT EXISTS t", "-e"]);
+    database_cycle("mysql", "8.4.13", "bin/mysql.exe", &MY, "t.keep_me", "CREATE DATABASE IF NOT EXISTS t");
+}
+
+#[test]
+#[ignore]
+fn mariadb_keeps_data() {
+    database_cycle("mariadb", "11.8.10", "bin/mariadb.exe", &MY, "t.keep_me", "CREATE DATABASE IF NOT EXISTS t");
+}
+
+#[test]
+#[ignore]
+fn postgres_keeps_data() {
+    let psql = ["-h", "127.0.0.1", "-p", "{port}", "-U", "postgres", "-t", "-v", "ON_ERROR_STOP=1", "-c"];
+    database_cycle("postgres", "18.7-3", "bin/psql.exe", &psql, "keep_me", "SELECT 1");
 }

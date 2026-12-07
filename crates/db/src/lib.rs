@@ -1,1 +1,700 @@
+//! Database editor backend for MySQL, MariaDB and PostgreSQL on this PC.
 
+mod ddl;
+mod edit;
+
+pub use ddl::{statements, Action, ColumnDef};
+pub use edit::Change;
+
+use anyhow::{anyhow, bail, Context, Result};
+use mysql::prelude::Queryable;
+use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Dialect {
+    MySql,
+    Postgres,
+}
+
+impl Dialect {
+    pub fn of(engine: &str) -> Dialect {
+        if engine == "postgres" {
+            Dialect::Postgres
+        } else {
+            Dialect::MySql
+        }
+    }
+
+    pub fn ident(self, name: &str) -> String {
+        match self {
+            Dialect::MySql => format!("`{}`", name.replace('`', "``")),
+            Dialect::Postgres => format!("\"{}\"", name.replace('"', "\"\"")),
+        }
+    }
+
+    /// `schema.table`; for MySQL the schema is the database.
+    pub fn table(self, schema: &str, name: &str) -> String {
+        if schema.is_empty() {
+            self.ident(name)
+        } else {
+            format!("{}.{}", self.ident(schema), self.ident(name))
+        }
+    }
+
+    pub fn literal(self, value: &str) -> String {
+        let escaped = match self {
+            Dialect::MySql => value.replace('\\', "\\\\").replace('\'', "\\'").replace('\0', "\\0"),
+            Dialect::Postgres => value.replace('\0', "").replace('\'', "''"),
+        };
+        format!("'{escaped}'")
+    }
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Target {
+    pub engine: String,
+    pub port: u16,
+    pub user: String,
+    pub password: String,
+    #[serde(default)]
+    pub database: String,
+}
+
+#[derive(Serialize, Default, Debug)]
+pub struct Grid {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Option<String>>>,
+    pub affected: u64,
+    /// More rows existed than were kept.
+    pub truncated: bool,
+    pub ms: u64,
+}
+
+#[derive(Serialize, Debug)]
+pub struct TableInfo {
+    pub schema: String,
+    pub name: String,
+    pub view: bool,
+    pub rows: i64,
+    pub bytes: i64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Column {
+    pub name: String,
+    pub kind: String,
+    pub nullable: bool,
+    pub default: Option<String>,
+    pub extra: String,
+    pub comment: String,
+    /// Shown but not editable (binary data).
+    pub binary: bool,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Index {
+    pub name: String,
+    pub columns: Vec<String>,
+    pub unique: bool,
+    pub primary: bool,
+}
+
+#[derive(Serialize, Debug)]
+pub struct ForeignKey {
+    pub name: String,
+    pub columns: Vec<String>,
+    pub ref_schema: String,
+    pub ref_table: String,
+    pub ref_columns: Vec<String>,
+    pub on_delete: String,
+    pub on_update: String,
+}
+
+#[derive(Serialize, Debug)]
+pub struct TableMeta {
+    pub columns: Vec<Column>,
+    pub indexes: Vec<Index>,
+    pub foreign_keys: Vec<ForeignKey>,
+    /// Columns that identify one row; empty means the table is read-only.
+    pub key: Vec<String>,
+    /// False when changes cannot be rolled back (for example MyISAM).
+    pub transactional: bool,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct Filter {
+    pub column: String,
+    pub op: String,
+    #[serde(default)]
+    pub value: String,
+}
+
+#[derive(Deserialize, Debug, Default)]
+#[serde(default)]
+pub struct Page {
+    pub offset: u64,
+    pub limit: u64,
+    pub sort: String,
+    pub desc: bool,
+    pub filters: Vec<Filter>,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Variable {
+    pub name: String,
+    pub value: String,
+    pub category: String,
+    pub help: String,
+}
+
+pub enum Conn {
+    My(mysql::Conn, Target),
+    Pg(Box<postgres::Client>),
+}
+
+/// Interrupts a running statement from another thread.
+pub enum Canceller {
+    My(Target, u32),
+    Pg(postgres::CancelToken),
+}
+
+impl Canceller {
+    pub fn cancel(&self) -> Result<()> {
+        match self {
+            Canceller::My(target, id) => {
+                let mut other = Conn::open(target)?;
+                other.query(&format!("KILL QUERY {id}"), 1)?;
+            }
+            Canceller::Pg(token) => token.cancel_query(postgres::NoTls)?,
+        }
+        Ok(())
+    }
+}
+
+fn pg_error(e: postgres::Error) -> anyhow::Error {
+    match e.as_db_error() {
+        Some(db) => {
+            let mut text = db.message().to_string();
+            for extra in [db.detail(), db.hint()].into_iter().flatten() {
+                text.push('\n');
+                text.push_str(extra);
+            }
+            anyhow!(text)
+        }
+        None => e.into(),
+    }
+}
+
+fn mysql_text(value: mysql::Value) -> Option<String> {
+    match value {
+        mysql::Value::NULL => None,
+        mysql::Value::Bytes(bytes) => Some(match String::from_utf8(bytes) {
+            Ok(s) => s,
+            Err(e) => hex(e.as_bytes()),
+        }),
+        other => Some(other.as_sql(true).trim_matches('\'').to_string()),
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::from("0x");
+    for b in bytes.iter().take(256) {
+        out.push_str(&format!("{b:02X}"));
+    }
+    if bytes.len() > 256 {
+        out.push('…');
+    }
+    out
+}
+
+fn is_binary(kind: &str) -> bool {
+    let k = kind.to_ascii_lowercase();
+    ["blob", "binary", "bytea", "bit(", "geometry", "point", "polygon", "linestring"]
+        .iter()
+        .any(|t| k.contains(t))
+}
+
+fn text(row: &[Option<String>], i: usize) -> String {
+    row.get(i).cloned().flatten().unwrap_or_default()
+}
+
+impl Conn {
+    pub fn open(target: &Target) -> Result<Conn> {
+        if Dialect::of(&target.engine) == Dialect::Postgres {
+            let database = if target.database.is_empty() { "postgres" } else { &target.database };
+            let mut config = postgres::Config::new();
+            config
+                .host("127.0.0.1")
+                .port(target.port)
+                .user(&target.user)
+                .dbname(database)
+                .application_name("Devstack")
+                .connect_timeout(Duration::from_secs(5));
+            if !target.password.is_empty() {
+                config.password(&target.password);
+            }
+            let mut client = config.connect(postgres::NoTls).map_err(pg_error)?;
+            client.batch_execute("SET standard_conforming_strings = on").map_err(pg_error)?;
+            return Ok(Conn::Pg(Box::new(client)));
+        }
+        let mut options = mysql::OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(target.port)
+            .user(Some(&target.user))
+            .prefer_socket(false)
+            .tcp_connect_timeout(Some(Duration::from_secs(5)))
+            // UPDATE then reports matched rows, even when a value did not change.
+            .additional_capabilities(mysql::consts::CapabilityFlags::CLIENT_FOUND_ROWS);
+        if !target.password.is_empty() {
+            options = options.pass(Some(&target.password));
+        }
+        if !target.database.is_empty() {
+            options = options.db_name(Some(&target.database));
+        }
+        let mut conn = mysql::Conn::new(options)?;
+        conn.query_drop("SET NAMES utf8mb4")?;
+        conn.query_drop("SET SESSION sql_mode = REPLACE(@@sql_mode, 'NO_BACKSLASH_ESCAPES', '')")?;
+        Ok(Conn::My(conn, target.clone()))
+    }
+
+    pub fn dialect(&self) -> Dialect {
+        match self {
+            Conn::My(..) => Dialect::MySql,
+            Conn::Pg(_) => Dialect::Postgres,
+        }
+    }
+
+    pub fn canceller(&self) -> Canceller {
+        match self {
+            Conn::My(c, target) => Canceller::My(target.clone(), c.connection_id()),
+            Conn::Pg(c) => Canceller::Pg(c.cancel_token()),
+        }
+    }
+
+    /// Run SQL as typed; several statements give several grids.
+    pub fn query(&mut self, sql: &str, cap: usize) -> Result<Vec<Grid>> {
+        let started = Instant::now();
+        let mut grids = Vec::new();
+        match self {
+            Conn::My(conn, _) => {
+                let mut result = conn.query_iter(sql)?;
+                while let Some(mut set) = result.iter() {
+                    let mut grid = Grid {
+                        columns: set.columns().as_ref().iter().map(|c| c.name_str().into_owned()).collect(),
+                        affected: set.affected_rows(),
+                        ..Grid::default()
+                    };
+                    for row in set.by_ref() {
+                        let row = row?;
+                        if grid.rows.len() < cap {
+                            grid.rows.push(row.unwrap().into_iter().map(mysql_text).collect());
+                        } else {
+                            grid.truncated = true;
+                        }
+                    }
+                    grids.push(grid);
+                }
+            }
+            Conn::Pg(client) => {
+                // shortcut: the driver buffers the whole result before the cap applies,
+                // switch to a portal if very large ad-hoc results become a problem.
+                let mut grid = Grid::default();
+                for message in client.simple_query(sql).map_err(pg_error)? {
+                    match message {
+                        postgres::SimpleQueryMessage::RowDescription(cols) => {
+                            grid.columns = cols.iter().map(|c| c.name().to_string()).collect();
+                        }
+                        postgres::SimpleQueryMessage::Row(row) => {
+                            if grid.rows.len() < cap {
+                                grid.rows.push((0..row.len()).map(|i| row.get(i).map(str::to_string)).collect());
+                            } else {
+                                grid.truncated = true;
+                            }
+                        }
+                        postgres::SimpleQueryMessage::CommandComplete(n) => {
+                            grid.affected = n;
+                            grids.push(std::mem::take(&mut grid));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let ms = started.elapsed().as_millis() as u64;
+        for grid in &mut grids {
+            grid.ms = ms;
+        }
+        Ok(grids)
+    }
+
+    fn select(&mut self, sql: &str) -> Result<Vec<Vec<Option<String>>>> {
+        Ok(self.query(sql, usize::MAX)?.into_iter().next().map(|g| g.rows).unwrap_or_default())
+    }
+
+    pub fn databases(&mut self) -> Result<Vec<String>> {
+        let sql = match self.dialect() {
+            Dialect::MySql => "SHOW DATABASES",
+            Dialect::Postgres => "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname",
+        };
+        Ok(self.select(sql)?.iter().map(|r| text(r, 0)).collect())
+    }
+
+    /// Tables and views of the database (MySQL) or of the connected database (PostgreSQL).
+    pub fn tables(&mut self, database: &str) -> Result<Vec<TableInfo>> {
+        let sql = match self.dialect() {
+            Dialect::MySql => format!(
+                "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE LIKE '%VIEW%', COALESCE(TABLE_ROWS,0), \
+                 COALESCE(DATA_LENGTH+INDEX_LENGTH,0) FROM information_schema.TABLES WHERE TABLE_SCHEMA = {} \
+                 ORDER BY TABLE_NAME",
+                Dialect::MySql.literal(database)
+            ),
+            Dialect::Postgres => "SELECT n.nspname, c.relname, (c.relkind IN ('v','m'))::int, \
+                 GREATEST(c.reltuples,0)::bigint, pg_total_relation_size(c.oid) FROM pg_class c \
+                 JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p','v','m','f') \
+                 AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg\\_toast%' \
+                 ORDER BY 1, 2"
+                .to_string(),
+        };
+        Ok(self
+            .select(&sql)?
+            .iter()
+            .map(|r| TableInfo {
+                schema: text(r, 0),
+                name: text(r, 1),
+                view: text(r, 2) == "1",
+                rows: text(r, 3).parse().unwrap_or(0),
+                bytes: text(r, 4).parse().unwrap_or(0),
+            })
+            .collect())
+    }
+
+    pub fn table(&mut self, schema: &str, name: &str) -> Result<TableMeta> {
+        let d = self.dialect();
+        let (s, n) = (d.literal(schema), d.literal(name));
+        let reg = format!("{}::regclass", d.literal(&d.table(schema, name)));
+        let columns_sql = match d {
+            Dialect::MySql => format!(
+                "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE = 'YES', COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT \
+                 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = {s} AND TABLE_NAME = {n} ORDER BY ORDINAL_POSITION"
+            ),
+            Dialect::Postgres => format!(
+                "SELECT a.attname, format_type(a.atttypid, a.atttypmod), (NOT a.attnotnull)::int, \
+                 pg_get_expr(d.adbin, d.adrelid), CASE WHEN a.attidentity <> '' THEN 'identity' ELSE '' END, \
+                 col_description(a.attrelid, a.attnum) FROM pg_attribute a \
+                 LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
+                 WHERE a.attrelid = {reg} AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum"
+            ),
+        };
+        let columns: Vec<Column> = self
+            .select(&columns_sql)?
+            .iter()
+            .map(|r| Column {
+                name: text(r, 0),
+                binary: is_binary(&text(r, 1)),
+                kind: text(r, 1),
+                nullable: text(r, 2) == "1",
+                default: r.get(3).cloned().flatten(),
+                extra: text(r, 4),
+                comment: text(r, 5),
+            })
+            .collect();
+        if columns.is_empty() {
+            bail!("the table no longer exists");
+        }
+
+        let index_sql = match d {
+            Dialect::MySql => format!(
+                "SELECT INDEX_NAME, COLUMN_NAME, NON_UNIQUE = 0, INDEX_NAME = 'PRIMARY' FROM information_schema.STATISTICS \
+                 WHERE TABLE_SCHEMA = {s} AND TABLE_NAME = {n} ORDER BY INDEX_NAME, SEQ_IN_INDEX"
+            ),
+            // Partial and expression indexes cannot identify a row.
+            Dialect::Postgres => format!(
+                "SELECT i.relname, a.attname, ix.indisunique::int, ix.indisprimary::int FROM pg_index ix \
+                 JOIN pg_class i ON i.oid = ix.indexrelid \
+                 JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY k(attnum, ord) ON true \
+                 JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum \
+                 WHERE ix.indrelid = {reg} AND ix.indpred IS NULL AND ix.indexprs IS NULL ORDER BY i.relname, k.ord"
+            ),
+        };
+        let mut indexes: Vec<Index> = Vec::new();
+        let mut broken: Vec<String> = Vec::new();
+        for r in self.select(&index_sql)? {
+            let index = text(&r, 0);
+            let Some(column) = r[1].clone() else {
+                broken.push(index);
+                continue;
+            };
+            match indexes.iter_mut().find(|i| i.name == index) {
+                Some(i) => i.columns.push(column),
+                None => indexes.push(Index {
+                    name: index,
+                    columns: vec![column],
+                    unique: text(&r, 2) == "1",
+                    primary: text(&r, 3) == "1",
+                }),
+            }
+        }
+        indexes.retain(|i| !broken.contains(&i.name));
+
+        let fk_sql = match d {
+            Dialect::MySql => format!(
+                "SELECT k.CONSTRAINT_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_SCHEMA, k.REFERENCED_TABLE_NAME, \
+                 k.REFERENCED_COLUMN_NAME, r.DELETE_RULE, r.UPDATE_RULE FROM information_schema.KEY_COLUMN_USAGE k \
+                 JOIN information_schema.REFERENTIAL_CONSTRAINTS r ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA \
+                 AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND r.TABLE_NAME = k.TABLE_NAME \
+                 WHERE k.TABLE_SCHEMA = {s} AND k.TABLE_NAME = {n} AND k.REFERENCED_TABLE_NAME IS NOT NULL \
+                 ORDER BY k.CONSTRAINT_NAME, k.ORDINAL_POSITION"
+            ),
+            Dialect::Postgres => {
+                let rule = |c: &str| {
+                    format!("CASE {c} WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'r' THEN 'RESTRICT' WHEN 'd' THEN 'SET DEFAULT' ELSE 'NO ACTION' END")
+                };
+                format!(
+                    "SELECT con.conname, a.attname, fn.nspname, fc.relname, fa.attname, {}, {} FROM pg_constraint con \
+                     JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY k(src, dst, ord) ON true \
+                     JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.src \
+                     JOIN pg_class fc ON fc.oid = con.confrelid JOIN pg_namespace fn ON fn.oid = fc.relnamespace \
+                     JOIN pg_attribute fa ON fa.attrelid = con.confrelid AND fa.attnum = k.dst \
+                     WHERE con.contype = 'f' AND con.conrelid = {reg} ORDER BY con.conname, k.ord",
+                    rule("con.confdeltype"),
+                    rule("con.confupdtype")
+                )
+            }
+        };
+        let mut foreign_keys: Vec<ForeignKey> = Vec::new();
+        for r in self.select(&fk_sql)? {
+            let name = text(&r, 0);
+            match foreign_keys.iter_mut().find(|f| f.name == name) {
+                Some(f) => {
+                    f.columns.push(text(&r, 1));
+                    f.ref_columns.push(text(&r, 4));
+                }
+                None => foreign_keys.push(ForeignKey {
+                    name,
+                    columns: vec![text(&r, 1)],
+                    ref_schema: text(&r, 2),
+                    ref_table: text(&r, 3),
+                    ref_columns: vec![text(&r, 4)],
+                    on_delete: text(&r, 5),
+                    on_update: text(&r, 6),
+                }),
+            }
+        }
+
+        let transactional = match d {
+            Dialect::MySql => {
+                let rows = self.select(&format!(
+                    "SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = {s} AND TABLE_NAME = {n}"
+                ))?;
+                rows.first().is_none_or(|r| matches!(text(r, 0).to_ascii_lowercase().as_str(), "innodb" | ""))
+            }
+            Dialect::Postgres => true,
+        };
+        let key = edit::row_key(&columns, &indexes);
+        Ok(TableMeta {
+            columns,
+            indexes,
+            foreign_keys,
+            key,
+            transactional,
+        })
+    }
+
+    fn where_clause(&self, filters: &[Filter]) -> Result<String> {
+        let d = self.dialect();
+        let mut parts = Vec::new();
+        for f in filters {
+            let col = d.ident(&f.column);
+            let like = |before: &str, after: &str| {
+                let escaped = f.value.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+                let pattern = d.literal(&format!("{before}{escaped}{after}"));
+                match d {
+                    Dialect::MySql => format!("{col} LIKE {pattern}"),
+                    Dialect::Postgres => format!("{col}::text ILIKE {pattern}"),
+                }
+            };
+            let compare = |op: &str| format!("{col} {op} {}", d.literal(&f.value));
+            parts.push(match f.op.as_str() {
+                "eq" => compare("="),
+                "ne" => compare("<>"),
+                "lt" => compare("<"),
+                "le" => compare("<="),
+                "gt" => compare(">"),
+                "ge" => compare(">="),
+                "contains" => like("%", "%"),
+                "starts" => like("", "%"),
+                "null" => format!("{col} IS NULL"),
+                "notnull" => format!("{col} IS NOT NULL"),
+                other => bail!("unknown filter {other}"),
+            });
+        }
+        Ok(if parts.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", parts.join(" AND "))
+        })
+    }
+
+    pub fn rows(&mut self, schema: &str, name: &str, page: &Page) -> Result<Grid> {
+        let d = self.dialect();
+        let meta = self.table(schema, name)?;
+        let mut sql = format!("SELECT * FROM {}{}", d.table(schema, name), self.where_clause(&page.filters)?);
+        let direction = if page.desc { " DESC" } else { "" };
+        if !page.sort.is_empty() {
+            sql += &format!(" ORDER BY {}{direction}", d.ident(&page.sort));
+        } else if !meta.key.is_empty() {
+            // A stable order, so paging neither repeats nor skips rows.
+            let key: Vec<String> = meta.key.iter().map(|k| d.ident(k)).collect();
+            sql += &format!(" ORDER BY {}", key.join(", "));
+        }
+        let limit = page.limit.clamp(1, 5000);
+        sql += &format!(" LIMIT {limit} OFFSET {}", page.offset);
+        let mut grid = self.query(&sql, limit as usize)?.into_iter().next().unwrap_or_default();
+        if grid.columns.is_empty() {
+            grid.columns = meta.columns.iter().map(|c| c.name.clone()).collect();
+        }
+        Ok(grid)
+    }
+
+    pub fn count(&mut self, schema: &str, name: &str, filters: &[Filter]) -> Result<u64> {
+        let sql = format!(
+            "SELECT COUNT(*) FROM {}{}",
+            self.dialect().table(schema, name),
+            self.where_clause(filters)?
+        );
+        let rows = self.select(&sql)?;
+        text(rows.first().context("no count")?, 0).parse().context("no count")
+    }
+
+    pub fn variables(&mut self) -> Result<Vec<Variable>> {
+        let sql = match self.dialect() {
+            Dialect::MySql => "SHOW GLOBAL VARIABLES",
+            Dialect::Postgres => {
+                "SELECT name, COALESCE(setting,'') || COALESCE(' ' || unit, ''), category, short_desc FROM pg_settings ORDER BY name"
+            }
+        };
+        Ok(self
+            .select(sql)?
+            .iter()
+            .map(|r| Variable {
+                name: text(r, 0),
+                value: text(r, 1),
+                category: text(r, 2),
+                help: text(r, 3),
+            })
+            .collect())
+    }
+
+    pub fn processes(&mut self) -> Result<Grid> {
+        let sql = match self.dialect() {
+            Dialect::MySql => "SHOW FULL PROCESSLIST",
+            Dialect::Postgres => {
+                "SELECT pid, usename, datname, state, query_start, left(query, 400) AS query FROM pg_stat_activity WHERE datname IS NOT NULL ORDER BY pid"
+            }
+        };
+        Ok(self.query(sql, 500)?.into_iter().next().unwrap_or_default())
+    }
+
+    pub fn users(&mut self) -> Result<Grid> {
+        let sql = match self.dialect() {
+            Dialect::MySql => "SELECT User AS user, Host AS host, plugin FROM mysql.user ORDER BY User, Host",
+            Dialect::Postgres => {
+                "SELECT rolname AS user, rolsuper AS superuser, rolcreatedb AS create_db, rolcanlogin AS login FROM pg_roles WHERE rolname NOT LIKE 'pg\\_%' ORDER BY rolname"
+            }
+        };
+        Ok(self.query(sql, 1000)?.into_iter().next().unwrap_or_default())
+    }
+
+    pub fn grants(&mut self, user: &str, host: &str) -> Result<Vec<String>> {
+        let d = self.dialect();
+        let sql = match d {
+            Dialect::MySql => format!("SHOW GRANTS FOR {}@{}", d.literal(user), d.literal(host)),
+            Dialect::Postgres => format!(
+                "SELECT DISTINCT privilege_type || ' on ' || table_schema || '.' || table_name FROM information_schema.role_table_grants WHERE grantee = {} ORDER BY 1 LIMIT 500",
+                d.literal(user)
+            ),
+        };
+        Ok(self.select(&sql)?.iter().map(|r| text(r, 0)).collect())
+    }
+
+    /// The statement that recreates a table (MySQL) or view.
+    pub fn definition(&mut self, schema: &str, name: &str) -> Result<String> {
+        let d = self.dialect();
+        match d {
+            Dialect::MySql => {
+                let rows = self.select(&format!("SHOW CREATE TABLE {}", d.table(schema, name)))?;
+                Ok(text(rows.first().context("not found")?, 1) + ";")
+            }
+            Dialect::Postgres => {
+                let meta = self.table(schema, name)?;
+                let kind = self.select(&format!(
+                    "SELECT pg_get_viewdef(oid, true) FROM pg_class WHERE oid = {}::regclass AND relkind IN ('v','m')",
+                    d.literal(&d.table(schema, name))
+                ))?;
+                if let Some(view) = kind.first() {
+                    return Ok(format!("CREATE VIEW {} AS\n{}", d.table(schema, name), text(view, 0)));
+                }
+                let mut lines: Vec<String> = meta
+                    .columns
+                    .iter()
+                    .map(|c| {
+                        let mut line = format!("  {} {}", d.ident(&c.name), c.kind);
+                        if !c.nullable {
+                            line += " NOT NULL";
+                        }
+                        if c.extra == "identity" {
+                            line += " GENERATED BY DEFAULT AS IDENTITY";
+                        } else if let Some(def) = &c.default {
+                            line += &format!(" DEFAULT {def}");
+                        }
+                        line
+                    })
+                    .collect();
+                let constraints = self.select(&format!(
+                    "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = {}::regclass AND contype IN ('p','u','f','c') ORDER BY contype DESC, conname",
+                    d.literal(&d.table(schema, name))
+                ))?;
+                lines.extend(constraints.iter().map(|r| format!("  CONSTRAINT {} {}", d.ident(&text(r, 0)), text(r, 1))));
+                Ok(format!("CREATE TABLE {} (\n{}\n);", d.table(schema, name), lines.join(",\n")))
+            }
+        }
+    }
+
+    pub fn export_csv(&mut self, sql: &str, path: &std::path::Path) -> Result<usize> {
+        let grid = self.query(sql, usize::MAX)?.into_iter().next().context("the query returned no rows")?;
+        let mut writer = csv::Writer::from_path(path)?;
+        writer.write_record(&grid.columns)?;
+        for row in &grid.rows {
+            // shortcut: NULL and empty text both export as an empty field.
+            writer.write_record(row.iter().map(|v| v.as_deref().unwrap_or("")))?;
+        }
+        writer.flush()?;
+        Ok(grid.rows.len())
+    }
+
+    /// Insert every CSV row in one transaction; the header names the columns.
+    pub fn import_csv(&mut self, schema: &str, name: &str, path: &std::path::Path) -> Result<usize> {
+        let meta = self.table(schema, name)?;
+        let mut reader = csv::Reader::from_path(path)?;
+        let headers: Vec<String> = reader.headers()?.iter().map(str::to_string).collect();
+        if let Some(unknown) = headers.iter().find(|h| !meta.columns.iter().any(|c| &c.name == *h)) {
+            bail!("the table has no column called {unknown}");
+        }
+        let mut changes = Vec::new();
+        for record in reader.records() {
+            let record = record?;
+            changes.push(Change::insert(headers.iter().zip(record.iter()).filter_map(|(h, v)| {
+                // An empty field means NULL where allowed, else the column default.
+                if v.is_empty() {
+                    let column = meta.columns.iter().find(|c| &c.name == h)?;
+                    return column.nullable.then(|| (h.clone(), None));
+                }
+                Some((h.clone(), Some(v.to_string())))
+            })));
+        }
+        let count = changes.len();
+        self.apply(schema, name, &changes)?;
+        Ok(count)
+    }
+}
