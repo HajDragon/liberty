@@ -66,13 +66,16 @@ pub fn ensure_authority(root: &Root) -> Result<()> {
 pub fn site_cert(root: &Root, name: &str) -> Result<(PathBuf, PathBuf)> {
     fs::create_dir_all(root.certs())?;
     let ca = ca_key(root)?;
-    let crt = root.certs().join(format!("{name}.test.crt"));
-    let key = root.certs().join(format!("{name}.test.key"));
+    // An existing pair is kept as it is, so change this file name whenever the names inside change.
+    // The older pair stays: a running nginx may still point at it.
+    let crt = root.certs().join(format!("{name}.test.local.crt"));
+    let key = root.certs().join(format!("{name}.test.local.key"));
     if crt.exists() && key.exists() {
         return Ok((crt, key));
     }
     let host = format!("{name}.test");
-    let mut p = CertificateParams::new(vec![host.clone(), format!("*.{host}")])?;
+    // localhost too: a Vite dev server configured with that host serves this certificate.
+    let mut p = CertificateParams::new(vec![host.clone(), format!("*.{host}"), "localhost".into()])?;
     let mut dn = DistinguishedName::new();
     dn.push(DnType::CommonName, host);
     p.distinguished_name = dn;
@@ -121,6 +124,12 @@ mod tests {
     fn creates_authority_once_and_site_certificates() {
         let root = Root(std::env::temp_dir().join(format!("liberty-certs-{}", std::process::id())));
         let (crt, key) = site_cert(&root, "shop").unwrap();
+        // A certificate made before localhost was added is not reused, and stays on disk.
+        let old = root.certs().join("old.test.crt");
+        fs::write(&old, "old").unwrap();
+        fs::write(root.certs().join("old.test.key"), "old").unwrap();
+        assert_ne!(site_cert(&root, "old").unwrap().0, old);
+        assert_eq!(fs::read_to_string(&old).unwrap(), "old");
         let ca = fs::read_to_string(ca_cert_path(&root)).unwrap();
         assert!(fs::read_to_string(&crt).unwrap().contains("BEGIN CERTIFICATE"));
         assert!(fs::read_to_string(&key).unwrap().contains("PRIVATE KEY"));
