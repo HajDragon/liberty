@@ -7,6 +7,7 @@ pub mod config;
 pub mod envfile;
 pub mod hosts;
 pub mod laravel;
+pub mod mail;
 pub mod php;
 pub mod processes;
 pub mod projects;
@@ -14,6 +15,7 @@ pub mod services;
 pub mod settings;
 pub mod sites;
 pub mod stack;
+pub mod tools;
 pub mod util;
 
 pub use anyhow::{anyhow, bail, Context, Result};

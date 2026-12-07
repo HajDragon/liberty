@@ -3,6 +3,11 @@
   import { api } from '../lib/api';
   import { act, app, ask, go, toast } from '../lib/state.svelte';
   import Modal from '../lib/Modal.svelte';
+  import Artisan from './laravel/Artisan.svelte';
+  import Database from './laravel/Database.svelte';
+  import Logs from './laravel/Logs.svelte';
+  import Mail from './laravel/Mail.svelte';
+  import Queue from './laravel/Queue.svelte';
 
   type Project = { name: string; dir: string; version: string; requires_php: string; php: string; database: string; app_url: string; packages: string[]; production: boolean };
   type Check = { id: string; ok: boolean; title: string; detail: string; fix: string | null };
@@ -21,7 +26,8 @@
   let changes = $state<Change[]>([]);
   let target = $state<string | null>(null);
   let step = $state('');
-  let migrations = $state<string | null>(null);
+  let tab = $state('overview');
+  const TABS = [['overview', 'Overview'], ['logs', 'Logs'], ['mail', 'Mail'], ['database', 'Database'], ['artisan', 'Artisan'], ['queue', 'Queue']];
   let processes = $state<Process[]>([]);
   let output = $state<{ kind: string; label: string; text: string } | null>(null);
 
@@ -54,7 +60,7 @@
     }
   }
   onMount(() => {
-    const timer = setInterval(() => current && document.visibilityState === 'visible' && loadProcesses(), 2000);
+    const timer = setInterval(() => current && tab === 'overview' && document.visibilityState === 'visible' && loadProcesses(), 2000);
     return () => clearInterval(timer);
   });
 
@@ -189,20 +195,15 @@
     load();
   }
 
-  async function showMigrations() {
-    const of = name;
-    step = 'Reading migrations';
-    await act('laravel', async () => (migrations = await api('migration_status', { name: of })));
-    step = '';
+  async function show(id: string) {
+    tab = id;
+    // The other tabs can change .env checks and the database.
+    if (id === 'overview') await load();
   }
 
-  async function migrate() {
-    const of = name;
-    migrations = null;
-    step = 'Migrations';
-    await act('laravel', () => repair(of, 'migrate'), 'Migrations run');
-    step = '';
-    load();
+  async function review() {
+    await show('overview');
+    document.getElementById('env')?.scrollIntoView({ behavior: 'smooth' });
   }
 
   const shown = (v: string | null) => (v === null ? 'not set' : v === '' ? 'empty' : v);
@@ -210,7 +211,7 @@
 
 <div class="col">
   <header class="row between">
-    <div><h1>Laravel</h1><p class="muted small">Health, setup and .env for your projects.</p></div>
+    <div><h1>Laravel</h1><p class="muted small">Everything for your projects in one place.</p></div>
     {#if projects.length}
       <div class="segmented" role="tablist" aria-label="Project">
         {#each projects as p}
@@ -239,12 +240,26 @@
       <button onclick={() => act('open', () => api('open', { what: 'folder', name }))}>Folder</button>
     </section>
 
+    <div class="segmented tabs" role="tablist" aria-label="Tool">
+      {#each TABS as [id, label]}
+        <button role="tab" aria-selected={tab === id} class:on={tab === id} onclick={() => show(id)}>{label}</button>
+      {/each}
+    </div>
+
+    {#if tab !== 'overview'}
+      {#key name}
+        {#if tab === 'logs'}<Logs {name} />
+        {:else if tab === 'mail'}<Mail {name} onreview={review} />
+        {:else if tab === 'database'}<Database {name} production={project.production} />
+        {:else if tab === 'artisan'}<Artisan {name} />
+        {:else}<Queue {name} />{/if}
+      {/key}
+    {:else}
     <section class="glass card col">
       <div class="row between">
         <h2>Health <span class="muted small">{problems ? `${problems} to look at` : 'all good'}</span></h2>
         <div class="row">
           {#if busy}<span class="muted small" role="status">Working: {step}…</span>{/if}
-          <button disabled={busy} onclick={showMigrations}>Migrations</button>
           <button disabled={busy} onclick={() => load()}>Check again</button>
           <button class="primary" disabled={busy || !fixable || project.production} onclick={setUp}>Set up project</button>
         </div>
@@ -325,6 +340,7 @@
         {/if}
       </section>
     {/if}
+    {/if}
   {/if}
 </div>
 
@@ -334,20 +350,9 @@
   </Modal>
 {/if}
 
-{#if migrations !== null}
-  <Modal title="Migrations in {name}" wide onclose={() => (migrations = null)}>
-    <div class="col">
-      <pre class="glass card">{migrations.trim()}</pre>
-      <div class="row" style="justify-content:flex-end">
-        <button onclick={() => (migrations = null)}>Close</button>
-        <button class="primary" disabled={busy || project?.production} onclick={migrate}>Run migrate</button>
-      </div>
-    </div>
-  </Modal>
-{/if}
-
 <style>
   h2 { margin: 0; }
+  .tabs { align-self: flex-start; }
   ul { list-style: none; margin: 0; padding: 0; }
   li { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--stroke); }
   li:last-child { border-bottom: 0; }

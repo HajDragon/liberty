@@ -27,6 +27,19 @@ they stop with Liberty. Vite uses the site's certificate (no `vite.config.js`
 edits) and needs `name.test` in the hosts file. Node on your PC is used; without
 one, install it on the Packages screen. `.nvmrc` is not read.
 
+Each project also has these tabs:
+
+- **Logs:** `storage/logs`, grouped, with stack traces (the last 2 MB of a file).
+- **Mail:** what Mailpit caught. Apply the `.env` changes and each project gets
+  its own inbox. HTML mail is shown without scripts or remote images.
+- **Database:** migrate, roll back, seed and rebuild. A snapshot is saved before
+  each change; restoring one replaces the whole database. Snapshots are in
+  `backups\snapshots` and work only for Liberty's own servers and SQLite files
+  inside the project.
+- **Artisan:** run any command by its full name. Commands that keep running or
+  need a terminal are refused.
+- **Queue:** waiting jobs (database queue only) and failed jobs, with retry.
+
 ## Build
 
     pnpm --dir ui install

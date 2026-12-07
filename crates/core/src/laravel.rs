@@ -5,7 +5,7 @@ use crate::{
     processes::stale_hot,
     services::State,
     sites::SiteInfo,
-    util::{command, run, stamp, write_atomic},
+    util::{command, run, stamp, tail, write_atomic},
     Stack,
 };
 use anyhow::{bail, Context, Result};
@@ -203,10 +203,9 @@ pub fn plan(env: &str, p: &Provides) -> Vec<Change> {
         want("MAIL_MAILER", Some("smtp".into()), ours);
         want("MAIL_HOST", Some("127.0.0.1".into()), ours);
         want("MAIL_PORT", Some(MAILPIT_SMTP.to_string()), ours);
-        for key in ["MAIL_USERNAME", "MAIL_PASSWORD"] {
-            if !["", "null"].contains(&value(key).as_str()) {
-                want(key, Some("null".into()), ours);
-            }
+        want("MAIL_USERNAME", Some(p.host.trim_end_matches(".test").into()), ours);
+        if !["", "null"].contains(&value("MAIL_PASSWORD").as_str()) {
+            want("MAIL_PASSWORD", Some("null".into()), ours);
         }
     }
     out
@@ -371,7 +370,7 @@ impl Stack {
     }
 
     /// The engine, when .env points at a server Liberty runs.
-    fn own_database(&self, env: &str) -> Option<&'static str> {
+    pub(crate) fn own_database(&self, env: &str) -> Option<&'static str> {
         let driver = driver(env);
         let engine = self.engine(&driver, env)?;
         let host = envfile::get(env, "DB_HOST").unwrap_or_default();
@@ -380,14 +379,14 @@ impl Stack {
         (local(&host) && url.is_empty() && port == self.settings().port(engine)).then_some(engine)
     }
 
-    fn sqlite_file(dir: &Path, env: &str) -> PathBuf {
+    pub(crate) fn sqlite_file(dir: &Path, env: &str) -> PathBuf {
         match envfile::get(env, "DB_DATABASE").filter(|d| !d.is_empty()) {
             Some(path) => dir.join(path),
             None => dir.join("database").join("database.sqlite"),
         }
     }
 
-    fn database_exists(&self, engine: &str, database: &str) -> Result<bool> {
+    pub(crate) fn database_exists(&self, engine: &str, database: &str) -> Result<bool> {
         let mut cmd = if engine == "postgres" {
             let mut c = self.client(engine, "psql")?;
             c.args(["-d", "postgres", "-Atc", "SELECT datname FROM pg_database"]);
@@ -400,7 +399,7 @@ impl Stack {
         Ok(run(&mut cmd)?.lines().any(|l| l.trim() == database))
     }
 
-    fn create_database(&self, engine: &str, database: &str) -> Result<()> {
+    pub(crate) fn create_database(&self, engine: &str, database: &str) -> Result<()> {
         safe_database(database)?;
         let mut cmd = if engine == "postgres" {
             let mut c = self.client(engine, "psql")?;
@@ -711,11 +710,10 @@ impl Stack {
                 }
             }
             "migrate" => {
-                not_production()?;
-                if driver(&env) != "sqlite" && self.own_database(&env).is_none() {
-                    bail!("the database is not on this PC; run migrations yourself");
+                let ran = self.db_action(name, "migrate")?;
+                if !ran.ok {
+                    bail!("{}", tail(&ran.output, 30));
                 }
-                artisan(&["migrate"])?;
             }
             "node" => {
                 let package = catalog::packages().into_iter().find(|p| p.service == "node").context("Node is not in the download list")?;
@@ -771,7 +769,7 @@ mod tests {
     fn switching_a_fresh_app_from_sqlite_to_mysql_and_back() {
         let fresh = "APP_KEY=base64:x\nAPP_URL=http://localhost\nDB_CONNECTION=sqlite\n# DB_HOST=127.0.0.1\n# DB_DATABASE=laravel\nMAIL_MAILER=log\n";
         let mysql = apply(fresh, &plan(fresh, &provides(Some("mysql"))));
-        for (key, value) in [("DB_CONNECTION", "mysql"), ("DB_HOST", "127.0.0.1"), ("DB_DATABASE", "shop"), ("DB_USERNAME", "root"), ("MAIL_PORT", "1025"), ("APP_KEY", "base64:x")] {
+        for (key, value) in [("DB_CONNECTION", "mysql"), ("DB_HOST", "127.0.0.1"), ("DB_DATABASE", "shop"), ("DB_USERNAME", "root"), ("MAIL_PORT", "1025"), ("MAIL_USERNAME", "shop"), ("APP_KEY", "base64:x")] {
             assert_eq!(envfile::get(&mysql, key).unwrap(), value, "{key}");
         }
         assert!(plan(&mysql, &provides(None)).is_empty(), "{:?}", plan(&mysql, &provides(None)));

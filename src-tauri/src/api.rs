@@ -5,7 +5,7 @@ use liberty_db::{statements, Action, Canceller, Change, Conn, Dialect, Filter, P
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex},
 };
@@ -15,6 +15,8 @@ pub struct App {
     pub helper: PathBuf,
     /// Statements that can still be cancelled, by the id the window chose.
     pub running: Mutex<HashMap<String, Arc<Canceller>>>,
+    /// Artisan runs the window asked to stop.
+    pub stopping: Mutex<HashSet<String>>,
 }
 
 fn arg<T: DeserializeOwned>(args: &Value, name: &str) -> Result<T> {
@@ -260,6 +262,32 @@ impl App {
                 json!(stack.env_apply(&name()?, database.as_deref(), &arg::<Vec<String>>(a, "keys")?)?)
             }
             "migration_status" => json!(stack.migration_status(&name()?)?),
+            "laravel_log" => json!(stack.laravel_log(&name()?, arg::<Option<String>>(a, "file")?.as_deref())?),
+            "laravel_log_clear" => json!(stack.laravel_log_clear(&name()?, &arg::<String>(a, "file")?)?),
+            "db_action" => json!(stack.db_action(&name()?, &id()?)?),
+            "snapshots" => json!(stack.snapshots(&name()?)?),
+            "snapshot" => json!(stack.snapshot(&name()?, &arg::<String>(a, "label")?)?),
+            "snapshot_restore" => json!(stack.snapshot_restore(&name()?, &id()?)?),
+            "snapshot_delete" => json!(stack.snapshot_delete(&name()?, &id()?)?),
+            "artisan_commands" => json!(stack.artisan_commands(&name()?)?),
+            "artisan_run" => {
+                let run: String = arg(a, "run")?;
+                let stopping = || self.stopping.lock().unwrap_or_else(|e| e.into_inner());
+                let result = stack.artisan_run(&name()?, &arg::<String>(a, "line")?, &|| stopping().contains(&run));
+                stopping().remove(&run);
+                json!(result?)
+            }
+            "artisan_stop" => {
+                self.stopping.lock().unwrap_or_else(|e| e.into_inner()).insert(arg(a, "run")?);
+                Value::Null
+            }
+            "queue" => json!(stack.queue(&name()?)?),
+            "queue_action" => json!(stack.queue_action(&name()?, &id()?, &arg::<Option<String>>(a, "job")?.unwrap_or_default())?),
+            "mail_status" => json!(stack.mail_status(&name()?)?),
+            "mail_setup" => json!(stack.mail_setup()?),
+            "mail_list" => json!(stack.mail_list(arg::<Option<String>>(a, "name")?.as_deref())?),
+            "mail_message" => json!(stack.mail_message(&id()?)?),
+            "mail_delete" => json!(stack.mail_delete(&arg::<Vec<String>>(a, "ids")?)?),
             "app_processes" => json!(stack.app_processes(&name()?)?),
             "app_start" => json!(stack.app_start(&name()?, &id()?)?),
             "app_stop" => json!(stack.app_stop(&name()?, &id()?)?),

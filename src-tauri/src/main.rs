@@ -70,6 +70,7 @@ fn main() {
         stack,
         helper: exe_dir().join("hosts-helper.exe"),
         running: Default::default(),
+        stopping: Default::default(),
     });
 
     tauri::Builder::default()

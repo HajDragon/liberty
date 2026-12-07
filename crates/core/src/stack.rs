@@ -307,7 +307,11 @@ impl Stack {
                     port,
                     Cmd::new(
                         dir.join("mailpit.exe"),
-                        &["--listen", &format!("127.0.0.1:{port}"), "--smtp", "127.0.0.1:1025", "--database", &database],
+                        &[
+                            "--listen", &format!("127.0.0.1:{port}"), "--smtp", "127.0.0.1:1025", "--database", &database,
+                            // Any name is accepted and becomes a tag, so each project has its own inbox.
+                            "--smtp-auth-accept-any", "--smtp-auth-allow-insecure", "--tags-username",
+                        ],
                     ),
                 ));
             }

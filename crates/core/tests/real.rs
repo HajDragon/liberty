@@ -20,6 +20,8 @@ fn open() -> Stack {
             s.mariadb.port = 13306;
             s.postgres.port = 15432;
             s.mailpit.port = 18025;
+            // Off unless a test turns it on, so one test does not change what another expects.
+            s.mailpit.enabled = false;
         })
         .unwrap();
     stack
@@ -428,5 +430,157 @@ class Proof implements \Illuminate\Contracts\Queue\ShouldQueue {
     for kind in ["queue", "schedule", "reverb", "vite"] {
         println!("--- {kind}\n{}", util::tail(&stack.app_log(&name, kind).unwrap(), 12));
     }
+    result.unwrap();
+}
+
+#[test]
+#[ignore]
+fn laravel_daily_tools() {
+    let stack = open();
+    // Mailpit's mail port is fixed, so a running Mailpit would receive the test mail instead.
+    assert!(util::port_free(1025), "something already listens on port 1025");
+    install(&stack, "nginx", "1.30.8");
+    install(&stack, "php", "8.5.13");
+    install(&stack, "mysql", "8.4.13");
+    install(&stack, "postgres", "18.7-3");
+    let _ = fs::remove_dir_all(stack.root.data().join("postgres"));
+    let name = "tools-app";
+    let dir = stack.root.www().join(name);
+    let _ = fs::remove_dir_all(stack.root.data().join("mysql"));
+    let _ = fs::remove_dir_all(stack.root.backups().join("snapshots"));
+    let _ = fs::remove_dir_all(&dir);
+    stack.create_project(name, "laravel").unwrap();
+    let original = fs::read_to_string(dir.join(".env")).unwrap();
+
+    // Runs PHP inside the application and returns what it printed.
+    let tinker = |code: &str| {
+        let php = stack.php_env("8.5").unwrap();
+        util::run(util::command(&php.exe).args(["artisan", "tinker", "--execute", code]).envs(php.vars).current_dir(&dir)).unwrap()
+    };
+    let sync = |database: Option<&str>| {
+        let keys: Vec<String> = stack.env_plan(name, database).unwrap().into_iter().filter(|c| c.selected).map(|c| c.key).collect();
+        stack.env_apply(name, database, &keys).unwrap();
+    };
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // ---------- mail ----------
+        stack.mail_setup().unwrap();
+        sync(None);
+        let status = stack.mail_status(name).unwrap();
+        assert!(status.installed && status.running && status.synced);
+        let all = |project: Option<&str>| stack.mail_list(project).unwrap()["messages"].as_array().unwrap().clone();
+        let old: Vec<String> = all(None).iter().map(|m| m["ID"].as_str().unwrap().to_string()).collect();
+        if !old.is_empty() {
+            stack.mail_delete(&old).unwrap();
+        }
+        tinker(r#"Mail::html('<h1>Hello</h1>', fn ($m) => $m->to('a@example.com')->subject('From the project'));"#);
+        // Another project without a name still delivers, and stays out of this inbox.
+        tinker(r#"config(['mail.mailers.smtp.username' => null]); Mail::raw('x', fn ($m) => $m->to('b@example.com')->subject('Anonymous'));"#);
+        wait_for("two messages", 10, || all(None).len() == 2);
+        let mine = all(Some(name));
+        assert_eq!(mine.len(), 1, "{mine:?}");
+        assert_eq!(mine[0]["Subject"], "From the project");
+        let id = mine[0]["ID"].as_str().unwrap().to_string();
+        let message = stack.mail_message(&id).unwrap();
+        assert!(message["HTML"].as_str().unwrap().contains("<h1>Hello</h1>"), "{message}");
+        assert!(stack.mail_message("../x").is_err());
+        assert!(stack.mail_delete(&[]).is_err());
+        stack.mail_delete(&[id]).unwrap();
+        assert_eq!(all(None).len(), 1, "only the chosen message goes");
+
+        // ---------- logs ----------
+        tinker(r#"Log::warning('careful'); report(new RuntimeException('it broke'));"#);
+        let log = stack.laravel_log(name, None).unwrap();
+        let broke = log.entries.iter().find(|e| e.message == "it broke").unwrap_or_else(|| panic!("{:?}", log.entries));
+        assert_eq!((broke.level.as_str(), broke.class.as_str()), ("error", "RuntimeException"));
+        assert!(broke.detail.contains("[stacktrace]") && !broke.at.is_empty(), "{broke:?}");
+        assert!(log.entries.iter().any(|e| e.level == "warning" && e.message == "careful"));
+        assert!(stack.laravel_log(name, Some("../../.env")).is_err());
+        stack.laravel_log_clear(name, &log.file).unwrap();
+        assert!(stack.laravel_log(name, None).unwrap().entries.is_empty());
+
+        // ---------- queue ----------
+        fs::create_dir_all(dir.join("app/Jobs")).unwrap();
+        fs::write(
+            dir.join("app/Jobs/Broken.php"),
+            r"<?php
+namespace App\Jobs;
+class Broken implements \Illuminate\Contracts\Queue\ShouldQueue {
+    use \Illuminate\Foundation\Queue\Queueable;
+    public function handle() { throw new \RuntimeException('no luck'); }
+}
+",
+        )
+        .unwrap();
+        tinker(r"App\Jobs\Broken::dispatch();");
+        let queue = stack.queue(name).unwrap();
+        assert_eq!((queue["waiting"].as_u64(), queue["pending"][0]["name"].as_str()), (Some(1), Some(r"App\Jobs\Broken")), "{queue}");
+        stack.queue_action(name, "once", "").unwrap();
+        let queue = stack.queue(name).unwrap();
+        assert_eq!((queue["waiting"].as_u64(), queue["failed_total"].as_u64()), (Some(0), Some(1)), "{queue}");
+        assert!(queue["failed"][0]["error"].as_str().unwrap().contains("no luck"));
+        let job = queue["failed"][0]["id"].as_str().unwrap().to_string();
+        assert!(stack.queue_action(name, "retry", "--all").is_err());
+        assert!(stack.queue_action(name, "retry", &job).unwrap().ok);
+        assert_eq!(stack.queue(name).unwrap()["waiting"], 1);
+        stack.queue_action(name, "once", "").unwrap();
+        let job = stack.queue(name).unwrap()["failed"][0]["id"].as_str().unwrap().to_string();
+        assert!(stack.queue_action(name, "forget", &job).unwrap().ok);
+        assert_eq!(stack.queue(name).unwrap()["failed_total"], 0);
+
+        // ---------- Artisan ----------
+        let run = |line: &str| stack.artisan_run(name, line, &|| false);
+        assert!(stack.artisan_commands(name).unwrap().iter().any(|c| c["name"] == "route:list"));
+        let routes = run("route:list --json").unwrap();
+        assert!(routes.ok && routes.snapshot.is_none() && routes.output.contains("\"uri\""), "{}", routes.output);
+        for refused in ["tinker", "serve", "mig:fresh", "migrate:fresh --env=production", "migrate:fresh --database=mysql", "nothing"] {
+            assert!(run(refused).is_err(), "{refused}");
+        }
+        let stopped = stack.artisan_run(name, "about", &|| true).unwrap();
+        assert!(!stopped.ok && stopped.output.contains("Stopped"), "{}", stopped.output);
+
+        // ---------- snapshots, on SQLite, MySQL and PostgreSQL ----------
+        for database in ["sqlite", "mysql", "pgsql"] {
+            if database != "sqlite" {
+                sync(Some(database));
+                stack.fix(name, "extensions").unwrap();
+                stack.fix(name, "start_db").unwrap();
+                stack.fix(name, "database").unwrap();
+                let migrated = stack.db_action(name, "migrate").unwrap();
+                assert!(migrated.ok && migrated.snapshot.is_some(), "{}", migrated.output);
+            }
+            tinker(r"DB::table('users')->insert(['name' => 'Kept', 'email' => 'kept@example.com', 'password' => 'x']);");
+            let kept = || tinker(r"echo DB::table('users')->where('name', 'Kept')->count(), ' ', Schema::hasTable('extra') ? 'extra' : 'none';");
+            let saved = stack.snapshot(name, "with data").unwrap();
+            assert!(saved.bytes > 0 && !saved.automatic);
+            let fresh = stack.db_action(name, "fresh").unwrap();
+            assert!(fresh.ok && fresh.snapshot.is_some(), "{}", fresh.output);
+            tinker(r"Schema::create('extra', function ($t) { $t->id(); });");
+            assert!(kept().contains("0 extra"), "{database}: {}", kept());
+            stack.app_start(name, "queue").unwrap();
+            stack.snapshot_restore(name, &saved.id).unwrap();
+            assert!(kept().contains("1 none"), "{database}: {}", kept());
+            assert!(stack.app_processes(name).unwrap().iter().any(|p| p.kind == "queue" && p.state == liberty_core::services::State::Running));
+            stack.app_stop(name, "queue").unwrap();
+            let pretend = stack.db_action(name, "pretend").unwrap();
+            assert!(pretend.ok && pretend.snapshot.is_none(), "{}", pretend.output);
+            assert!(stack.db_action(name, "rollback").unwrap().ok);
+        }
+        let list = stack.snapshots(name).unwrap();
+        assert_eq!(list.iter().filter(|s| s.automatic).count(), 5, "older automatic ones are pruned");
+        assert_eq!(list.iter().filter(|s| !s.automatic).count(), 3);
+        let other = list.iter().find(|s| s.engine == "sqlite" && !s.automatic).unwrap();
+        assert!(stack.snapshot_restore(name, &other.id).is_err(), "a SQLite snapshot must not go into PostgreSQL");
+
+        // ---------- production is left alone ----------
+        let env = fs::read_to_string(dir.join(".env")).unwrap();
+        fs::write(dir.join(".env"), envfile::set(&env, "APP_ENV", Some("production"))).unwrap();
+        assert!(stack.db_action(name, "fresh").is_err());
+        assert!(run("route:list").is_err());
+        assert!(stack.snapshot_restore(name, &list[0].id).is_err());
+        assert!(stack.queue_action(name, "flush", "").is_err());
+    }));
+    let _ = stack.stop_all();
+    fs::write(dir.join(".env"), &original).unwrap();
     result.unwrap();
 }

@@ -53,7 +53,7 @@ fn dev_script(dir: &Path) -> Option<String> {
     json["scripts"]["dev"].as_str().map(str::to_string)
 }
 
-fn without_ansi(text: &str) -> String {
+pub(crate) fn without_ansi(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(c) = chars.next() {

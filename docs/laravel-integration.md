@@ -236,6 +236,7 @@ other idea depends on the project model, and it is where Herd is weakest.
 2. **Sync:** `.env` sync, database switch, `liberty.yml`.
 3. **Running:** process panel, Node, Vite over HTTPS, Reverb proxy.
 4. **Daily tools:** logs, mail, migrations and snapshots, Artisan, queue view.
+   Built. Not in it: opening a log line in an editor, forms for Artisan options.
 5. **Services:** Redis, Meilisearch, RustFS.
 6. **Agents:** command line, MCP server, Boost.
 7. **Advanced:** debug window, workspaces, sharing, deploys.
