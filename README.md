@@ -49,14 +49,18 @@ The tests that run real servers download them into a folder you choose:
 ## Not yet verified
 
 Never run on a real system: editing the hosts file, trusting the certificate,
-adding PHP to PATH. Not covered by a test: Symfony projects, switching a database
-to another version, removing packages, adding an extension file.
+adding PHP to PATH. Not covered by a test: the tray menu, Symfony projects,
+removing packages, adding an extension file, the file pickers, and the app's
+"set password" and "remember password" requests (their parts are tested).
 
 ## Known limits
 
 - PostgreSQL loads a whole ad-hoc query result before showing the first 10,000 rows.
 - CSV export writes NULL and empty text the same way.
 - Editing a MySQL column drops its comment and `ON UPDATE` rule.
+- No automatic backup before moving a database to a newer patch release (the
+  design asks for one). Use **Backup** first.
+- Xdebug is the only downloadable extension.
 - No installer or automatic updates. No Redis: it has no official Windows build.
 
 Interface font: [Libron](https://github.com/nicoverbruggen/libron) by Nico

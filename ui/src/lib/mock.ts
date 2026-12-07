@@ -55,7 +55,7 @@ const grid = (columns: string[], data: (string | null)[][]) => ({ columns, rows:
 export async function mock(method: string, args: Record<string, any>): Promise<any> {
   switch (method) {
     case 'overview':
-      return { root: 'C:\\devstack', theme, autostart: true, php_in_path: false, http_port: 80, https_port: 443, services, sites, hosts_pending: true };
+      return { root: 'C:\\devstack', theme, vc_runtime: true, autostart: true, php_in_path: false, http_port: 80, https_port: 443, services, sites, hosts_pending: true };
     case 'set_theme': theme = args.theme; return null;
     case 'start': case 'stop': {
       const s = services.find((x) => x.id === args.id);
@@ -69,7 +69,7 @@ export async function mock(method: string, args: Record<string, any>): Promise<a
       { series: '8.4', version: '8.4.28', default: false, sites: ['blog'], workers: 4 },
     ];
     case 'extensions': return 'bcmath curl fileinfo gd intl mbstring mysqli opcache openssl pdo_mysql pdo_pgsql sodium sqlite3 xsl zip'.split(' ')
-      .map((name, i) => ({ name, enabled: i % 4 !== 0, builtin: name === 'bcmath' }));
+      .map((name, i) => ({ name, enabled: i % 4 !== 0, builtin: name === 'bcmath', custom: false, download: false }));
     case 'extension_info': return `${args.name}\n\n${args.name} support => enabled`;
     case 'php_directives': return { memory_limit: '512M', 'date.timezone': 'UTC', display_errors: '1', max_input_vars: '1000' };
     case 'project_kinds': return ['php', 'static', 'laravel', 'symfony', 'wordpress'];

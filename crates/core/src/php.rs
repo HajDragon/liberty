@@ -16,6 +16,41 @@ pub struct Extension {
     pub enabled: bool,
     /// Compiled into PHP: always on.
     pub builtin: bool,
+    /// Switched on by the user's own ini file, so the toggle has no say.
+    pub custom: bool,
+    /// Not on disk yet, but in the verified download list.
+    pub download: bool,
+}
+
+const XDEBUG_VERSION: &str = "3.5.3";
+/// PHP series, compiler and the SHA-256 published on xdebug.org/download.
+const XDEBUG: [(&str, &str, &str); 6] = [
+    ("8.0", "vs16", "a3ffd4d5b1f9ca0766b1f3ed321246808a51ce4ba49dc32ae195bfafc4d4d9a2"),
+    ("8.1", "vs16", "15bb3abcd0755af8378550793bcf7603636add31dc4a04d24bfd2a1f764399b4"),
+    ("8.2", "vs16", "b449eda7eeefc80c651fac334582c5f0877cd72cfe55fc1c5f0f98bf6a4edb94"),
+    ("8.3", "vs16", "4c80487592484c36d21a7006a53738dfc07884fc6867720ddc5c11559371cdce"),
+    ("8.4", "vs17", "a94d4fcfe4086a300b2decaf7c04e59f4981aa5e56992d48b55c5e49dfd9b9ee"),
+    ("8.5", "vs17", "0a0d52bf276dad7e5f90ac30a5110b3119d291b20c118be0cb7f5752064f1811"),
+];
+
+/// Extension names switched on by `extension=` lines in an ini file.
+fn ini_extensions(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| {
+            let (key, value) = line.split(';').next()?.split_once('=')?;
+            if !matches!(key.trim(), "extension" | "zend_extension") {
+                return None;
+            }
+            let file = value.trim().trim_matches('"').rsplit(['/', '\\']).next()?;
+            let name = file.trim_start_matches("php_").trim_end_matches(".dll");
+            (!name.is_empty()).then(|| name.to_ascii_lowercase())
+        })
+        .collect()
+}
+
+/// The first folder of a PATH value that has its own php.exe.
+fn first_php(path: &str) -> Option<&str> {
+    path.split(';').map(str::trim).find(|dir| !dir.is_empty() && Path::new(dir).join("php.exe").is_file())
 }
 
 #[derive(Serialize)]
@@ -120,7 +155,7 @@ impl Stack {
                 continue;
             }
             let name = name.to_ascii_lowercase();
-            all.insert(name.clone(), Extension { name, enabled: true, builtin: true });
+            all.insert(name.clone(), Extension { name, enabled: true, builtin: true, custom: false, download: false });
         }
         let ext = exe.parent().context("PHP folder")?.join("ext");
         for entry in fs::read_dir(ext)?.flatten() {
@@ -132,11 +167,36 @@ impl Stack {
                         enabled: enabled.contains(name),
                         name: name.to_string(),
                         builtin: false,
+                        custom: false,
+                        download: false,
                     },
                 );
             }
         }
+        if !all.contains_key("xdebug") && XDEBUG.iter().any(|x| x.0 == series) {
+            let name = "xdebug".to_string();
+            all.insert(name.clone(), Extension { name, enabled: false, builtin: false, custom: false, download: true });
+        }
+        let custom = crate::config::custom_files(&self.root, &format!("php:{series}"));
+        for file in custom {
+            for name in ini_extensions(&fs::read_to_string(file).unwrap_or_default()) {
+                if let Some(extension) = all.get_mut(&name) {
+                    extension.enabled = true;
+                    extension.custom = true;
+                }
+            }
+        }
         Ok(all.into_values().collect())
+    }
+
+    /// Download Xdebug for one PHP series from xdebug.org and check it.
+    pub fn get_xdebug(&self, series: &str) -> Result<()> {
+        let (_, compiler, sha256) = *XDEBUG.iter().find(|x| x.0 == series).context("no Xdebug build for this PHP")?;
+        let url = format!("https://xdebug.org/files/php_xdebug-{XDEBUG_VERSION}-{series}-nts-{compiler}-x86_64.dll");
+        let target = self.php_exe(series)?.parent().context("PHP folder")?.join("ext").join("php_xdebug.dll");
+        let file = catalog::fetch(&self.root, &url, sha256, &|_, _| {})?;
+        fs::copy(file, target)?;
+        Ok(())
     }
 
     /// Turning one on starts PHP once to check it loads; a warning undoes the change.
@@ -226,7 +286,8 @@ impl Stack {
     }
 
     /// Add or remove the default PHP on the user's PATH.
-    pub fn php_in_terminal(&self, on: bool) -> Result<()> {
+    /// Returns a warning when another PHP would still be found first.
+    pub fn php_in_terminal(&self, on: bool) -> Result<Option<String>> {
         let link = if on {
             self.link_current_php()?
         } else {
@@ -239,7 +300,42 @@ impl Stack {
             if on { format!("$p = @('{dir}') + $p;") } else { String::new() }
         );
         run(command("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]))?;
-        self.update(|s| s.php_in_path = on)
+        self.update(|s| s.php_in_path = on)?;
+        if !on {
+            return Ok(None);
+        }
+        // Windows searches the system PATH before the user PATH.
+        let machine = run(command("powershell").args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "[Environment]::GetEnvironmentVariable('Path','Machine')",
+        ]))?;
+        Ok(first_php(&machine).map(|dir| {
+            format!("The PHP in {dir} is on the system PATH and still wins. Remove it there to use Devstack's PHP.")
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_extension_lines_but_not_comments() {
+        let ini = "; extension=off\nextension = curl\nzend_extension=\"C:/x/php_xdebug.dll\"\nmemory_limit=1G\n";
+        assert_eq!(ini_extensions(ini), ["curl", "xdebug"]);
+    }
+
+    #[test]
+    fn finds_the_php_that_shadows_ours() {
+        let dir = std::env::temp_dir().join(format!("devstack-php-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("php.exe"), "").unwrap();
+        let path = format!(r"C:\nowhere;{}", dir.display());
+        assert_eq!(first_php(&path), dir.to_str());
+        assert_eq!(first_php(r"C:\nowhere;"), None);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
 

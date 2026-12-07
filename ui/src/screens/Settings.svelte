@@ -9,7 +9,7 @@
 
   const services = $derived(app.overview!.services.filter((s) => s.id !== 'mailpit' && s.installed));
   let id = $state(app.focus || '');
-  let tab = $state<'common' | 'all' | 'custom' | 'generated'>('common');
+  let tab = $state<'common' | 'all' | 'custom' | 'generated'>(app.query ? 'all' : 'common');
   let schema = $state<Record<string, Option[]>>({});
   let saved = $state<Record<string, string>>({});
   let values = $state<Record<string, string>>({});
@@ -21,7 +21,7 @@
   let savedCustom = $state('');
   let generated = $state('');
   let directives = $state<Directive[]>([]);
-  let search = $state('');
+  let search = $state(app.query);
   let newKey = $state('');
 
   const isPhp = $derived(id.startsWith('php:'));
@@ -33,6 +33,12 @@
   const running = $derived(services.find((s) => s.id === id)?.state === 'running');
   const matches = $derived(
     directives.filter((d) => (d.name + d.help).toLowerCase().includes(search.toLowerCase())).slice(0, 200),
+  );
+
+  // Custom files are read after the generated one, so their lines win.
+  const norm = (key: string) => key.replaceAll('-', '_');
+  const overridden = $derived(
+    new Set(savedCustom.split('\n').map((line) => norm(line.match(/^\s*([A-Za-z_][\w.\-]*)[\s=]/)?.[1] ?? ''))),
   );
 
   $effect(() => {
@@ -183,7 +189,7 @@
             {#each options.filter((o) => o.group === group) as o (o.key)}
               {@const v = values[o.key] ?? o.default}
               <div class="option">
-                <span>{o.label}{#if o.key in values}<i class="mark" title="Changed from the default"></i>{/if}<small class="muted">{o.help}</small></span>
+                <span>{o.label}{#if o.key in values}<i class="mark" title="Changed from the default"></i>{/if}<small class="muted">{o.help}</small>{#if overridden.has(norm(o.key))}<small class="warn">Your custom file also sets this, and wins.</small>{/if}</span>
                 {#if o.kind === 'bool'}
                   <Toggle checked={on(v)} label={o.label} onchange={(x) => flip(o, x)} />
                 {:else if o.kind === 'enum'}

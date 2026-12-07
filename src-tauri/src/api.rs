@@ -54,6 +54,7 @@ impl App {
             "services": self.stack.status(),
             "sites": self.stack.sites(),
             "hosts_pending": self.stack.hosts_pending(),
+            "vc_runtime": util::vc_runtime(),
         }))
     }
 
@@ -216,6 +217,7 @@ impl App {
             "php_set_workers" => json!(stack.php_set_workers(&series()?, arg(a, "workers")?)?),
             "extensions" => json!(stack.extensions(&series()?)?),
             "set_extension" => json!(stack.set_extension(&series()?, &name()?, arg(a, "enabled")?)?),
+            "get_xdebug" => json!(stack.get_xdebug(&series()?)?),
             "add_extension" => json!(stack.add_extension(&series()?, &arg::<PathBuf>(a, "path")?)?),
             "extension_info" => json!(stack.extension_info(&series()?, &name()?)?),
             "php_directives" => json!(stack.php_directives(&series()?)?),
@@ -260,6 +262,11 @@ impl App {
                         };
                         let suffix = if port == usual { String::new() } else { format!(":{port}") };
                         util::command("explorer").arg(format!("{scheme}://{}.test{suffix}", s.name)).spawn()?;
+                    }
+                    "vcredist" => {
+                        util::command("explorer")
+                            .arg("https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist")
+                            .spawn()?;
                     }
                     "mailpit" => {
                         util::command("explorer")

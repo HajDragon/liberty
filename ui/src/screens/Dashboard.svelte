@@ -41,6 +41,16 @@
     </div>
   </header>
 
+  {#if !o.vc_runtime}
+    <section class="glass card row between">
+      <div class="grow">
+        <h3>Microsoft Visual C++ runtime is missing</h3>
+        <p class="muted small">PHP and the databases will not start without it. Install the x64 package from Microsoft.</p>
+      </div>
+      <button onclick={() => act('open', () => api('open', { what: 'vcredist' }))}>Open Microsoft's page</button>
+    </section>
+  {/if}
+
   {#if missing.length}
     <section class="glass card row between">
       <div class="grow">

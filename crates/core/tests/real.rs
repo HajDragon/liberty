@@ -214,3 +214,61 @@ fn projects_and_mail() {
     assert!(stop.is_empty(), "{stop:?}");
     result.unwrap();
 }
+
+/// A brand-new folder: nothing cached, so this downloads from the internet.
+#[test]
+#[ignore]
+fn fresh_download_and_xdebug() {
+    let fresh = root().join("fresh");
+    let _ = fs::remove_dir_all(&fresh);
+    let stack = Stack::open(fresh.clone()).unwrap();
+    let package = catalog::packages().into_iter().find(|p| p.service == "php" && p.version == "8.5.13").unwrap();
+    let progressed = std::cell::Cell::new(0);
+    catalog::install(&stack.root, &package, &|done, _| progressed.set(done)).unwrap();
+    assert!(progressed.get() > 1_000_000, "no progress was reported");
+    stack.php_set_default("8.5").unwrap();
+
+    let find = || stack.extensions("8.5").unwrap().into_iter().find(|e| e.name == "xdebug").unwrap();
+    assert!(find().download);
+    stack.get_xdebug("8.5").unwrap();
+    assert!(!find().download && !find().enabled);
+    stack.set_extension("8.5", "xdebug", true).unwrap();
+    assert!(stack.extension_info("8.5", "xdebug").unwrap().contains("3.5.3"));
+
+    // A line in the custom file is reported as such.
+    stack.write_custom("php:8.5", "extension=bz2\n").unwrap();
+    assert!(stack.extensions("8.5").unwrap().iter().any(|e| e.name == "bz2" && e.custom && e.enabled));
+    drop(stack);
+    fs::remove_dir_all(&fresh).unwrap();
+}
+
+/// Switching a database to another release series and back keeps both sets of data.
+#[test]
+#[ignore]
+fn version_switch_keeps_data() {
+    let stack = open();
+    install(&stack, "mariadb", "11.8.10");
+    install(&stack, "mariadb", "11.4.14");
+    stack.update(|s| s.mariadb.enabled = true).unwrap();
+    let sql = |statement: &str| {
+        let port = format!("-P{}", stack.settings().port("mariadb"));
+        let exe = stack.tool("mariadb", "bin/mariadb.exe").unwrap();
+        util::run(util::command(exe).args(["--no-defaults", "-h127.0.0.1", &port, "-uroot", "-N", "--protocol=tcp", "-e", statement])).unwrap()
+    };
+    let switch = |version: &str| {
+        stack.stop("mariadb", false).unwrap();
+        stack.update(|s| s.mariadb.version = version.into()).unwrap();
+        stack.start("mariadb").unwrap_or_else(|e| panic!("{version}: {e:#}"));
+    };
+    switch("11.8.10");
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        sql("DROP DATABASE IF EXISTS sw; CREATE DATABASE sw; CREATE TABLE sw.t (v int); INSERT INTO sw.t VALUES (118)");
+        switch("11.4.14");
+        assert!(!sql("SHOW DATABASES").lines().any(|d| d.trim() == "sw"), "11.4 must start with its own data");
+        switch("11.8.10");
+        assert!(sql("SELECT v FROM sw.t").contains("118"));
+        sql("DROP DATABASE sw");
+    }));
+    stack.stop("mariadb", false).unwrap();
+    result.unwrap();
+}
