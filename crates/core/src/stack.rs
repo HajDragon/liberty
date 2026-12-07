@@ -10,6 +10,7 @@ use crate::{
     util::{command, run, slashes, stamp, tail, text, unprotect, write_atomic, Root},
 };
 use anyhow::{anyhow, bail, Context, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use std::{
     fs,
@@ -54,6 +55,8 @@ fn label(id: &str) -> String {
         _ => id.replace("php:", "PHP "),
     }
 }
+
+const PHOTO: &str = "data:image/webp;base64,";
 
 impl Stack {
     /// Settings and paths only: takes over no server and tidies nothing.
@@ -109,6 +112,39 @@ impl Stack {
         new.save(&self.root)?;
         *s = new;
         Ok(())
+    }
+
+    // ---------- the user's own background photo ----------
+
+    pub fn set_background(&self, id: &str) -> Result<()> {
+        // The id becomes part of a style in the window.
+        if !id.chars().all(|c| c.is_ascii_lowercase() || c == '-') {
+            bail!("unknown background");
+        }
+        self.update(|s| s.background = id.into())
+    }
+
+    /// Keeps the picture inside Liberty's folder and selects it; `None` removes it.
+    /// The window has already shrunk it and re-saved it as WebP.
+    pub fn set_photo(&self, data: Option<&str>) -> Result<()> {
+        let file = self.root.config().join("background.webp");
+        let Some(data) = data else {
+            if file.exists() {
+                std::fs::remove_file(&file)?;
+            }
+            return self.set_background("");
+        };
+        let bytes = data.strip_prefix(PHOTO).and_then(|b| STANDARD.decode(b).ok()).context("not a WebP picture")?;
+        if bytes.len() > 8 << 20 || bytes.get(..4) != Some(b"RIFF".as_slice()) || bytes.get(8..12) != Some(b"WEBP".as_slice()) {
+            bail!("not a WebP picture of at most 8 MB");
+        }
+        write_atomic(&file, bytes)?;
+        self.set_background("custom")
+    }
+
+    pub fn photo(&self) -> Option<String> {
+        let bytes = std::fs::read(self.root.config().join("background.webp")).ok()?;
+        Some(format!("{PHOTO}{}", STANDARD.encode(bytes)))
     }
 
     // ---------- versions ----------
@@ -874,4 +910,26 @@ fn guard_downgrade(data: &Path, version: &str) -> Result<()> {
         write_atomic(&marker, version)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_webp_picture_becomes_the_background() {
+        let dir = std::env::temp_dir().join(format!("liberty-photo-{}", std::process::id()));
+        let stack = Stack::load(dir.clone()).unwrap();
+        let picture = format!("{PHOTO}{}", STANDARD.encode(b"RIFF\0\0\0\0WEBPVP8 "));
+        for bad in ["data:image/png;base64,AAAA".to_string(), format!("{PHOTO}!!"), format!("{PHOTO}{}", STANDARD.encode(b"MZ"))] {
+            assert!(stack.set_photo(Some(&bad)).is_err(), "{bad}");
+        }
+        assert_eq!((stack.settings().background.as_str(), stack.photo()), ("", None));
+        stack.set_photo(Some(&picture)).unwrap();
+        assert_eq!((stack.settings().background.as_str(), stack.photo()), ("custom", Some(picture)));
+        stack.set_photo(None).unwrap();
+        assert_eq!((stack.settings().background.as_str(), stack.photo()), ("", None));
+        assert!(stack.set_background("x\") }").is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

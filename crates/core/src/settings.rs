@@ -76,7 +76,10 @@ impl Default for Site {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Settings {
-    pub theme: String,
+    /// white, black, or the colourful light, dark and system (follows Windows).
+    pub appearance: String,
+    /// Background photo: empty for none, a bundled wallpaper's id, or "custom".
+    pub background: String,
     /// Start enabled services when the app opens.
     pub autostart: bool,
     pub php_in_path: bool,
@@ -105,7 +108,8 @@ fn server(enabled: bool, port: u16) -> Server {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            theme: "system".into(),
+            appearance: "white".into(),
+            background: String::new(),
             autostart: false,
             php_in_path: false,
             https_port: 443,

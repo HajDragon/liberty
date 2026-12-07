@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
-  import { native, onProgress } from './lib/api';
+  import { api, native, onProgress } from './lib/api';
   import { app, go, refresh } from './lib/state.svelte';
   import { downloads } from './lib/downloads.svelte';
   import Modal from './lib/Modal.svelte';
@@ -36,14 +36,23 @@
   let systemDark = $state(dark.matches);
 
   // Derived, so the 2.5 s refresh only touches the window when the choice changes.
-  const choice = $derived(app.overview?.theme ?? 'system');
+  const choice = $derived(app.overview?.appearance ?? 'white');
+  const background = $derived(app.overview?.background ?? '');
+  const photo = $derived(background === 'custom' ? app.photo : background && `/wallpapers/${background}.webp`);
 
   $effect(() => {
     document.documentElement.dataset.theme = choice === 'system' ? (systemDark ? 'dark' : 'light') : choice;
   });
+  $effect(() => {
+    document.documentElement.toggleAttribute('data-photo', !!photo);
+  });
+  // Fetched once, not with every refresh: it is a large string.
+  $effect(() => {
+    if (background === 'custom' && !app.photo) api<string | null>('photo').then((p) => (app.photo = p ?? ''));
+  });
   // The see-through window backdrop must match the app, not follow Windows on its own.
   $effect(() => {
-    if (native) getCurrentWindow().setTheme(choice === 'system' ? null : (choice as 'light' | 'dark'));
+    if (native) getCurrentWindow().setTheme(choice === 'system' ? null : choice === 'dark' || choice === 'black' ? 'dark' : 'light');
   });
 
   $effect(() => {
@@ -71,7 +80,9 @@
   }
 }} />
 
-<div class="backdrop" aria-hidden="true"><i></i><i></i><i></i></div>
+<div class="backdrop" aria-hidden="true" style:background-image={photo ? `linear-gradient(var(--veil), var(--veil)), url("${photo}")` : null}>
+  {#if !photo && choice !== 'white' && choice !== 'black'}<i></i><i></i><i></i>{/if}
+</div>
 
 <div class="shell">
   <nav class="glass" aria-label="Main">
@@ -133,7 +144,7 @@
 {/if}
 
 <style>
-  .backdrop { position: fixed; inset: 0; z-index: -1; background: var(--tint); overflow: hidden; }
+  .backdrop { position: fixed; inset: 0; z-index: -1; background-color: var(--tint); background-size: cover; background-position: center; overflow: hidden; }
   .backdrop i { position: absolute; border-radius: 50%; filter: blur(80px); animation: drift 28s ease-in-out infinite alternate; }
   .backdrop i:nth-child(1) { width: 46vw; height: 46vw; left: -10vw; top: -16vw; background: var(--blob-a); }
   .backdrop i:nth-child(2) { width: 40vw; height: 40vw; right: -12vw; top: 30vh; background: var(--blob-b); animation-delay: -9s; }

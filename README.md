@@ -4,6 +4,10 @@ A local web development stack for Windows: Nginx, PHP, MySQL, with MariaDB and
 PostgreSQL as alternatives, `.test` sites with HTTPS, and a database editor.
 Rust engine, Tauri window, Svelte interface.
 
+**Looks.** White (default) and black, plus the colourful glass themes, under
+Preferences. Any of them can sit on one of ten bundled photos or one of your own;
+[photo credits](ui/public/wallpapers/README.md).
+
 ## Run it
 
 Put `liberty.exe`, `hosts-helper.exe` and `liberty-cli.exe` in an empty folder and

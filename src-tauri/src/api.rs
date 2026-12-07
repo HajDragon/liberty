@@ -59,7 +59,8 @@ impl App {
         let s = self.stack.settings();
         Ok(json!({
             "root": self.stack.root.0,
-            "theme": s.theme,
+            "appearance": s.appearance,
+            "background": s.background,
             "autostart": s.autostart,
             "php_in_path": s.php_in_path,
             "http_port": s.nginx.port,
@@ -96,9 +97,14 @@ impl App {
             }
 
             // ---------- app preferences ----------
-            "set_theme" => {
-                let theme: String = arg(a, "theme")?;
-                json!(stack.update(|s| s.theme = theme)?)
+            "set_appearance" => {
+                let appearance: String = arg(a, "appearance")?;
+                json!(stack.update(|s| s.appearance = appearance)?)
+            }
+            "set_background" => json!(stack.set_background(&arg::<String>(a, "id")?)?),
+            "set_photo" => json!(stack.set_photo(arg::<Option<String>>(a, "data")?.as_deref())?),
+            "photo" => {
+                json!(stack.photo())
             }
             "set_autostart" => {
                 let on: bool = arg(a, "enabled")?;

@@ -6,7 +6,7 @@ export type Service = {
 };
 export type SiteInfo = { name: string; dir: string; root: string; php: string | null; https: boolean; in_www: boolean; laravel: boolean };
 export type Overview = {
-  root: string; theme: string; autostart: boolean; php_in_path: boolean; http_port: number; https_port: number;
+  root: string; appearance: string; background: string; autostart: boolean; php_in_path: boolean; http_port: number; https_port: number;
   services: Service[]; sites: SiteInfo[]; hosts_pending: boolean; vc_runtime: boolean;
 };
 
@@ -20,6 +20,8 @@ export const app = $state({
   toasts: [] as { id: number; text: string; bad: boolean }[],
   dialog: null as null | Dialog,
   busy: {} as Record<string, boolean>,
+  /** The user's own background picture, once loaded. */
+  photo: '',
 });
 
 export type Dialog = {

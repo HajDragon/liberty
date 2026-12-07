@@ -2,7 +2,9 @@
 // Imported only when import.meta.env.DEV is true and Tauri is absent.
 import options from '../../../crates/core/src/options.json';
 
-let theme = 'system';
+let appearance = 'white';
+let background = '';
+let photo: string | null = null;
 const service = (id: string, label: string, version: string, port: number, state: string, message = '') =>
   ({ id, label, version, port, state, message, enabled: id !== 'mariadb', installed: true, pid: state === 'running' ? 4000 + port % 1000 : null });
 const services = [
@@ -55,8 +57,11 @@ const grid = (columns: string[], data: (string | null)[][]) => ({ columns, rows:
 export async function mock(method: string, args: Record<string, any>): Promise<any> {
   switch (method) {
     case 'overview':
-      return { root: 'C:\\liberty', theme, vc_runtime: true, autostart: true, php_in_path: false, http_port: 80, https_port: 443, services, sites, hosts_pending: true };
-    case 'set_theme': theme = args.theme; return null;
+      return { root: 'C:\\liberty', appearance, background, vc_runtime: true, autostart: true, php_in_path: false, http_port: 80, https_port: 443, services, sites, hosts_pending: true };
+    case 'set_appearance': appearance = args.appearance; return null;
+    case 'set_background': background = args.id; return null;
+    case 'set_photo': photo = args.data; background = photo ? 'custom' : ''; return null;
+    case 'photo': return photo;
     case 'start': case 'stop': {
       const s = services.find((x) => x.id === args.id);
       if (s) s.state = method === 'start' ? 'running' : 'stopped';
