@@ -117,6 +117,7 @@ fn run(ask: &Ask, here: Option<&str>, name: &str, args: &Value) -> Result<String
             json!({ "from": m["From"], "to": m["To"], "subject": m["Subject"], "body": body })
         }
         "queue" => ask("queue", json!({ "name": project()? }))?,
+        // shortcut: saved as the user's own, so never pruned (pruning would push out the automatic ones); cap them if disks fill.
         "snapshot" => ask("snapshot", json!({ "name": project()?, "label": text("label").unwrap_or("saved by an agent") }))?,
         _ => return Err(anyhow!("no such tool")),
     };
