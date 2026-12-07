@@ -74,7 +74,7 @@ pub fn site_cert(root: &Root, name: &str) -> Result<(PathBuf, PathBuf)> {
         return Ok((crt, key));
     }
     let host = format!("{name}.test");
-    // localhost too: a Vite dev server configured with that host serves this certificate.
+    // localhost too, for a project that points its own https tool at this certificate.
     let mut p = CertificateParams::new(vec![host.clone(), format!("*.{host}"), "localhost".into()])?;
     let mut dn = DistinguishedName::new();
     dn.push(DnType::CommonName, host);

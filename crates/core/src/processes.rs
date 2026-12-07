@@ -1,7 +1,7 @@
 //! A project's own long-running programs: Vite, the queue, the scheduler and Reverb.
 
 use crate::{
-    catalog, certs, envfile,
+    catalog, envfile,
     laravel::{requires, reverb_port},
     services::{Cmd, Launch, State},
     sites::SiteInfo,
@@ -51,31 +51,6 @@ fn dev_script(dir: &Path) -> Option<String> {
     let text = fs::read_to_string(dir.join("package.json")).ok()?;
     let json: serde_json::Value = serde_json::from_str(&text).ok()?;
     json["scripts"]["dev"].as_str().map(str::to_string)
-}
-
-/// vite.config pins the dev server to this PC's loopback name, so the project expects it there, over plain http.
-// shortcut: text match on server.host, misses a host set in an imported file; add a per-site setting if that comes up.
-fn pins_loopback(config: &str) -> bool {
-    let code: String = config.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("
-");
-    let Some(server) = code.find("server:") else { return false };
-    let mut depth = 0;
-    let mut own = String::new();
-    for c in code[server + "server:".len()..].chars() {
-        match c {
-            '{' => depth += 1,
-            '}' if depth <= 1 => break,
-            '}' => depth -= 1,
-            // Only the block's own keys: hmr.host and the like mean something else.
-            _ if depth == 1 && !c.is_whitespace() => own.push(c),
-            _ => {}
-        }
-    }
-    ["localhost", "127.0.0.1"].iter().any(|h| own.contains(&format!("host:'{h}'")) || own.contains(&format!("host:\"{h}\"")))
-}
-
-fn loopback_vite(dir: &Path) -> bool {
-    ["ts", "js", "mts", "mjs"].iter().any(|ext| fs::read_to_string(dir.join(format!("vite.config.{ext}"))).is_ok_and(|c| pins_loopback(&c)))
 }
 
 pub(crate) fn without_ansi(text: &str) -> String {
@@ -192,24 +167,10 @@ impl Stack {
             } else {
                 vec![Self::npm_cli(&node)?.to_string_lossy().into_owned(), "run".into(), "dev".into()]
             };
-            let mut vars = self.node_env(site, &node)?;
-            let host = format!("{}.test", site.name);
-            // A project with its own loopback host gets Vite exactly as it is: its security headers
-            // typically allow http://localhost and would block an https one.
-            let own_host = loopback_vite(&site.dir);
-            if site.https && !own_host {
-                if (host.as_str(), 443).to_socket_addrs().is_err() {
-                    bail!("{host} does not resolve yet: update the hosts file first");
-                }
-                // laravel-vite-plugin reads these, so vite.config.js stays untouched.
-                let (crt, key) = certs::site_cert(&self.root, &site.name)?;
-                vars.push(("VITE_DEV_SERVER_CERT".into(), crt.to_string_lossy().into_owned()));
-                vars.push(("VITE_DEV_SERVER_KEY".into(), key.to_string_lossy().into_owned()));
-            }
-            // Without a port: the plugin uses this as the host name to listen on.
-            if !own_host {
-                vars.push(("APP_URL".into(), format!("{}://{host}", if site.https { "https" } else { "http" })));
-            }
+            // Vite gets no certificate: it runs over http on this PC, exactly as `npm run dev` would.
+            // Browsers allow that from an https page, while an https Vite is dropped silently (a blank
+            // page) by any browser that does not trust Liberty's authority, such as Firefox or Zen.
+            let vars = self.node_env(site, &node)?;
             cleanup = Some(site.dir.join("public/hot"));
             let mut cmd = Cmd::new(node, &[]);
             cmd.args = args;
@@ -289,20 +250,6 @@ mod tests {
         drop(server);
         assert!(stale_hot(&dir), "{url}");
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_loopback_host_in_vite_config_is_noticed() {
-        assert!(pins_loopback("export default defineConfig({ server: {
- host: 'localhost',
- watch: { ignored: [] } } })"));
-        assert!(pins_loopback("server: { watch: {}, host: \"127.0.0.1\" }"));
-        assert!(!pins_loopback("export default defineConfig({ plugins: [] })"));
-        assert!(!pins_loopback("server: { hmr: { host: 'localhost' } }"));
-        assert!(!pins_loopback("server: { host: 'shop.test' }, preview: { host: 'localhost' }"));
-        assert!(!pins_loopback("server: {
- // host: 'localhost',
- }"));
     }
 
     #[test]

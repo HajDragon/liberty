@@ -348,7 +348,7 @@ fn wait_for(what: &str, seconds: u64, mut done: impl FnMut() -> bool) {
     panic!("timed out waiting for {what}");
 }
 
-/// LIBERTY_TEST_SITE names a site whose <name>.test already resolves, to cover Vite over HTTPS.
+/// LIBERTY_TEST_SITE names a site whose <name>.test already resolves, to cover an HTTPS site.
 #[test]
 #[ignore]
 fn laravel_processes_run_and_clean_up() {
@@ -412,18 +412,18 @@ class Proof implements \Illuminate\Contracts\Queue\ShouldQueue {
         ]);
         assert!(said.contains("pusher:connection_established"), "{said}");
 
-        // Vite serves with Liberty's certificate, without any change to vite.config.js.
+        // Vite runs over http on this PC and lets the site's own origin load its scripts.
         stack.app_start(&name, "vite").unwrap();
         let hot = dir.join("public/hot");
         wait_for("public/hot", 40, || hot.exists());
         let at = fs::read_to_string(&hot).unwrap().trim().to_string();
         let vite_port: u16 = at.rsplit(':').next().unwrap().parse().unwrap();
-        if secure {
-            assert_eq!(at, format!("https://{host}:{vite_port}"));
-            let resolve = format!("{host}:{vite_port}:127.0.0.1");
-            let client = curl(&["--ssl-revoke-best-effort", "--cacert", &ca, "--resolve", &resolve, &format!("{at}/@vite/client")]);
-            assert!(client.contains("HMR") || client.contains("hmr"), "{client:.300}");
-        }
+        assert!(at.starts_with("http://"), "{at}");
+        println!("hot: {at}");
+        let origin = format!("{scheme}://{host}:{port}");
+        let client = curl(&["-g", "-i", "-H", &format!("Origin: {origin}"), &format!("{at}/@vite/client")]);
+        assert!(client.contains(&format!("Access-Control-Allow-Origin: {origin}")), "{client:.400}");
+        assert!(client.contains("HMR") || client.contains("hmr"), "{client:.300}");
         let states = stack.app_processes(&name).unwrap();
         assert!(states.iter().all(|p| p.state == liberty_core::services::State::Running), "{:?}", states.iter().map(|p| (p.kind, p.state, p.message.clone())).collect::<Vec<_>>());
 

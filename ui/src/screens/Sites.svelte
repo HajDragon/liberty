@@ -94,7 +94,7 @@
 
   {#if ca}
     <section class="glass card row between">
-      <span class="grow">HTTPS certificate authority: <b class={ca.trusted ? 'ok' : 'warn'}>{ca.trusted ? 'trusted' : 'not trusted yet'}</b></span>
+      <span class="grow">HTTPS certificate authority: <b class={ca.trusted ? 'ok' : 'warn'}>{ca.trusted ? 'trusted' : 'not trusted yet'}</b>{#if ca.trusted}<br /><span class="muted small">Windows trusts it. Firefox and Zen keep their own list: if they warn, import certs\liberty-ca.crt there instead of accepting the warning.</span>{/if}</span>
       {#if ca.trusted}
         <button class="danger" onclick={() => act('ca', () => api('untrust_ca'), 'Certificate removed').then(load)}>Remove trust</button>
       {:else}

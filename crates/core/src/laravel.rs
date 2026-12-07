@@ -784,7 +784,7 @@ impl Stack {
         add("hosts", listed, "Address", if !listed { format!("{host} is not in the hosts file.") } else { host }, Some("Update hosts file"));
         if site.https {
             let trusted = certs::is_trusted();
-            add("trust", trusted, "Certificate", if trusted { "Trusted." } else { "The browser will warn until you trust it." }.into(), Some("Trust it"));
+            add("trust", trusted, "Certificate", if trusted { "Trusted by Windows. If Firefox or Zen still warns, import certs\\liberty-ca.crt in its certificate settings; accepting the warning is not enough." } else { "The browser will warn until you trust it." }.into(), Some("Trust it"));
         }
         Ok(out)
     }
