@@ -46,13 +46,12 @@
     else return;
     e.preventDefault();
   }
-
-  const focus = (node: HTMLInputElement) => node.focus();
 </script>
 
 <Modal title="Commands" {onclose}>
   <div class="col">
-    <input use:focus bind:value={search} oninput={() => (at = 0)} onkeydown={keys} placeholder="Type to search" aria-label="Search commands" />
+    <!-- svelte-ignore a11y_autofocus: a dialog should start on its search box -->
+    <input autofocus bind:value={search} oninput={() => (at = 0)} onkeydown={keys} placeholder="Type to search" aria-label="Search commands" />
     <div class="list">
       {#each shown as command, i}
         <button class="ghost entry" class:on={i === at} onclick={() => choose(command)}>{command.label}</button>

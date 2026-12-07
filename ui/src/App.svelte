@@ -110,10 +110,12 @@
       <p>{d.body}</p>
       {#if d.code}<pre class="glass card">{d.code}</pre>{/if}
       {#if d.input}
-        <label class="col">{d.input.label}<input type={d.input.password ? 'password' : 'text'} bind:value={input} /></label>
+        <!-- svelte-ignore a11y_autofocus -->
+        <label class="col">{d.input.label}<input autofocus type={d.input.password ? 'password' : 'text'} bind:value={input} /></label>
       {/if}
       {#if d.type}
-        <label class="col"><span>Type <b>{d.type}</b> to confirm</span><input bind:value={typed} autocomplete="off" /></label>
+        <label class="col"><span>Type <b>{d.type}</b> to confirm</span><!-- svelte-ignore a11y_autofocus -->
+        <input autofocus bind:value={typed} autocomplete="off" /></label>
       {/if}
       <div class="row" style="justify-content:flex-end">
         <button type="button" onclick={() => d.done(null)}>Cancel</button>

@@ -260,7 +260,8 @@
   .entry.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
   .entry .name { overflow: hidden; text-overflow: ellipsis; }
   .icon { color: var(--muted); }
-  .tools { gap: 5px; }
+  .tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+  .tools button { padding-inline: 3px; min-width: 0; justify-content: center; }
   .panel { flex: 1; min-height: 0; }
   .center { margin: auto; align-items: center; }
 </style>
