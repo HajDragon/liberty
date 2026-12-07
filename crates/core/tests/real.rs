@@ -22,6 +22,12 @@ fn open() -> Stack {
             s.mailpit.port = 18025;
             // Off unless a test turns it on, so one test does not change what another expects.
             s.mailpit.enabled = false;
+            s.redis.port = 16379;
+            s.meilisearch.port = 17700;
+            s.rustfs.port = 19000;
+            s.redis.enabled = false;
+            s.meilisearch.enabled = false;
+            s.rustfs.enabled = false;
         })
         .unwrap();
     stack
@@ -464,7 +470,7 @@ fn laravel_daily_tools() {
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         // ---------- mail ----------
-        stack.mail_setup().unwrap();
+        stack.service_setup("mailpit").unwrap();
         sync(None);
         let status = stack.mail_status(name).unwrap();
         assert!(status.installed && status.running && status.synced);
@@ -582,5 +588,102 @@ class Broken implements \Illuminate\Contracts\Queue\ShouldQueue {
     }));
     let _ = stack.stop_all();
     fs::write(dir.join(".env"), &original).unwrap();
+    result.unwrap();
+}
+
+#[test]
+#[ignore]
+fn laravel_services() {
+    let stack = open();
+    for port in [16379, 17700, 19000, 19001] {
+        assert!(util::port_free(port), "port {port} is taken");
+    }
+    install(&stack, "nginx", "1.30.8");
+    install(&stack, "php", "8.5.13");
+    let name = "services-app";
+    let dir = stack.root.www().join(name);
+    let _ = fs::remove_dir_all(&dir);
+    for data in ["redis", "meilisearch", "rustfs"] {
+        let _ = fs::remove_dir_all(stack.root.data().join(data));
+    }
+    stack.create_project(name, "laravel").unwrap();
+    let tinker = |code: &str| {
+        let php = stack.php_env("8.5").unwrap();
+        util::run(util::command(&php.exe).args(["artisan", "tinker", "--execute", code]).envs(php.vars).current_dir(&dir)).unwrap()
+    };
+    // The ticked changes, plus the drivers the user would tick by hand.
+    let sync = |extra: &[&str]| {
+        let mut keys: Vec<String> = stack.env_plan(name, None).unwrap().into_iter().filter(|c| c.selected).map(|c| c.key).collect();
+        keys.extend(extra.iter().map(|k| k.to_string()));
+        stack.env_apply(name, None, &keys).unwrap();
+    };
+    let check = |id: &str| stack.health(name).unwrap().into_iter().find(|c| c.id == id);
+    let running = |id: &str| stack.status().iter().any(|s| s.id == id && s.state == liberty_core::services::State::Running);
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        assert!(check("redis").is_none(), "a new project does not use Redis");
+
+        // ---------- Redis ----------
+        stack.service_setup("redis").unwrap();
+        sync(&["CACHE_STORE", "QUEUE_CONNECTION"]);
+        let c = check("redis").unwrap();
+        assert!(c.ok, "{}", c.detail);
+        tinker(r"Cache::put('liberty', 'kept', 600);");
+        stack.restart("redis").unwrap();
+        let value = tinker(r"echo Cache::get('liberty'), ' via ', config('database.redis.client');");
+        assert!(value.contains("kept via phpredis"), "{value}");
+        fs::create_dir_all(dir.join("app/Jobs")).unwrap();
+        fs::write(
+            dir.join("app/Jobs/Nothing.php"),
+            r"<?php
+namespace App\Jobs;
+class Nothing implements \Illuminate\Contracts\Queue\ShouldQueue {
+    use \Illuminate\Foundation\Queue\Queueable;
+    public function handle() {}
+}
+",
+        )
+        .unwrap();
+        tinker(r"App\Jobs\Nothing::dispatch();");
+        let queue = stack.queue(name).unwrap();
+        assert_eq!((queue["driver"].as_str(), queue["waiting"].as_u64()), (Some("redis"), Some(1)), "{queue}");
+        // A second window finds the Redis that was left running.
+        let again = Stack::open(root()).unwrap();
+        assert!(again.status().iter().any(|s| s.id == "redis" && s.state == liberty_core::services::State::Running), "not adopted");
+
+        // ---------- Meilisearch ----------
+        stack.service_require(name, "meilisearch").unwrap();
+        stack.service_setup("meilisearch").unwrap();
+        sync(&[]);
+        let c = check("meilisearch").unwrap();
+        assert!(c.ok, "{}", c.detail);
+        let version = tinker(r"echo json_encode((new Meilisearch\Client(config('scout.meilisearch.host'), config('scout.meilisearch.key')))->getIndexes()->getTotal());");
+        assert!(version.trim().ends_with('0'), "{version}");
+        let refused = curl(&["http://127.0.0.1:17700/indexes"]);
+        assert!(refused.contains("missing_authorization_header"), "{refused}");
+
+        // ---------- RustFS ----------
+        stack.service_require(name, "rustfs").unwrap();
+        stack.service_setup("rustfs").unwrap();
+        sync(&["FILESYSTEM_DISK"]);
+        let c = check("bucket").unwrap_or_else(|| panic!("no bucket check"));
+        assert_eq!(c.fix.as_deref(), Some("Create bucket"), "{}", c.detail);
+        stack.fix(name, "bucket").unwrap();
+        assert!(check("bucket").unwrap().ok);
+        let stored = tinker(r"Storage::put('a.txt', 'stored'); echo Storage::get('a.txt');");
+        assert!(stored.contains("stored"), "{stored}");
+        let anonymous = curl(&["http://127.0.0.1:19000/services-app/a.txt"]);
+        assert!(anonymous.contains("AccessDenied"), "{anonymous}");
+
+        for id in ["redis", "meilisearch", "rustfs"] {
+            assert!(running(id), "{id}");
+        }
+        let errors = stack.stop_all();
+        assert!(errors.is_empty(), "{errors:?}");
+        for port in [16379, 17700, 19000, 19001] {
+            wait_for("the port to close", 15, || !util::port_open(port));
+        }
+    }));
+    let _ = stack.stop_all();
     result.unwrap();
 }

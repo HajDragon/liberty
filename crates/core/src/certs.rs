@@ -56,6 +56,13 @@ fn ca_key(root: &Root) -> Result<KeyPair> {
     Ok(key)
 }
 
+/// Create the authority if there is none yet.
+pub fn ensure_authority(root: &Root) -> Result<()> {
+    fs::create_dir_all(root.certs())?;
+    ca_key(root)?;
+    Ok(())
+}
+
 pub fn site_cert(root: &Root, name: &str) -> Result<(PathBuf, PathBuf)> {
     fs::create_dir_all(root.certs())?;
     let ca = ca_key(root)?;

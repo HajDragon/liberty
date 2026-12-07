@@ -100,7 +100,9 @@
             {/if}
             {#if s.id === 'mailpit'}
               <button class="tiny" disabled={s.state !== 'running'} onclick={() => act('open', () => api('open', { what: 'mailpit' }))}>Inbox</button>
-            {:else}
+            {:else if s.id === 'rustfs'}
+              <button class="tiny" disabled={s.state !== 'running'} onclick={() => act('open', () => api('open', { what: 'rustfs' }))}>Console</button>
+            {:else if !['redis', 'meilisearch'].includes(s.id)}
               <button class="tiny ghost" onclick={() => go('settings', s.id)}>Configure</button>
             {/if}
             {#if ['mysql', 'mariadb', 'postgres'].includes(s.id)}

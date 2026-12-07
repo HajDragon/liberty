@@ -5,6 +5,7 @@ pub mod catalog;
 pub mod certs;
 pub mod config;
 pub mod envfile;
+pub mod extras;
 pub mod hosts;
 pub mod laravel;
 pub mod mail;

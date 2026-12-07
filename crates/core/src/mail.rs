@@ -1,6 +1,6 @@
 //! The mail Mailpit caught, read through its API. Each project signs in with its own name.
 
-use crate::{catalog, envfile, services::State, Stack};
+use crate::{envfile, services::State, Stack};
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -37,16 +37,6 @@ impl Stack {
             running: self.services.state("mailpit").0 == State::Running,
             synced: is("MAIL_MAILER", "smtp") && is("MAIL_PORT", "1025") && is("MAIL_USERNAME", name),
         })
-    }
-
-    /// Download Mailpit if needed, switch it on and start it.
-    pub fn mail_setup(&self) -> Result<()> {
-        if self.version("mailpit").is_none() {
-            let package = catalog::packages().into_iter().find(|p| p.service == "mailpit").context("Mailpit is not in the download list")?;
-            catalog::install(&self.root, &package, &|_, _| {})?;
-        }
-        self.update(|s| s.mailpit.enabled = true)?;
-        self.start("mailpit")
     }
 
     /// Newest first. Without a project: everything.

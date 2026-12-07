@@ -1,7 +1,9 @@
 //! Laravel projects: what they are, what is wrong with them, and keeping .env in step.
 
 use crate::{
-    catalog, certs, config, envfile, hosts,
+    catalog, certs, config, envfile,
+    extras::{bucket_name, uses_meilisearch, uses_redis, uses_s3, S3_ACCESS_KEY},
+    hosts,
     processes::stale_hot,
     services::State,
     sites::SiteInfo,
@@ -11,7 +13,6 @@ use crate::{
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
     fs,
@@ -69,6 +70,18 @@ pub struct Provides<'a> {
     /// Driver the user asked to switch to; `None` keeps the one in .env.
     pub switch: Option<&'a str>,
     pub reverb: Option<Reverb>,
+    /// Port of Liberty's Redis, when it is switched on.
+    pub redis: Option<u16>,
+    /// Address and key of Meilisearch, for projects with Laravel Scout.
+    pub meilisearch: Option<(String, String)>,
+    /// Liberty's S3 storage, for projects that use S3.
+    pub s3: Option<S3>,
+}
+
+pub struct S3 {
+    pub endpoint: String,
+    pub secret: String,
+    pub bucket: String,
 }
 
 /// Set for projects with Laravel Reverb installed.
@@ -107,6 +120,11 @@ fn local(host: &str) -> bool {
     matches!(host, "" | "127.0.0.1" | "localhost")
 }
 
+fn local_url(url: &str) -> bool {
+    let rest = url.split("://").last().unwrap_or_default();
+    local(rest.split([':', '/']).next().unwrap_or_default())
+}
+
 /// The driver named in .env; Laravel falls back to SQLite.
 pub fn driver(env: &str) -> String {
     envfile::get(env, "DB_CONNECTION").filter(|d| !d.is_empty()).unwrap_or_else(|| "sqlite".into())
@@ -127,7 +145,7 @@ pub fn plan(env: &str, p: &Provides) -> Vec<Change> {
     let mut want = |key: &str, to: Option<String>, selected: bool| {
         let from = get(key);
         if from != to {
-            out.push(Change { key: key.into(), from, to, secret: key.ends_with("PASSWORD") || key.ends_with("SECRET"), selected });
+            out.push(Change { key: key.into(), from, to, secret: key.ends_with("PASSWORD") || key.contains("SECRET") || key == "MEILISEARCH_KEY", selected });
         }
     };
 
@@ -195,6 +213,43 @@ pub fn plan(env: &str, p: &Provides) -> Vec<Change> {
         want("VITE_REVERB_HOST", Some(p.host.clone()), ours);
         want("VITE_REVERB_PORT", Some(r.public.0.to_string()), ours);
         want("VITE_REVERB_SCHEME", Some(r.public.1.into()), ours);
+    }
+
+    // Moving cache, sessions or the queue is offered, never chosen for you.
+    if let Some(port) = p.redis {
+        // Kept right even before anything uses it, so ticking a driver is enough.
+        let ours = local(&value("REDIS_HOST"));
+        want("REDIS_HOST", Some("127.0.0.1".into()), ours);
+        want("REDIS_PORT", Some(port.to_string()), ours);
+        let cache = if get("CACHE_STORE").is_none() && get("CACHE_DRIVER").is_some() { "CACHE_DRIVER" } else { "CACHE_STORE" };
+        for key in [cache, "SESSION_DRIVER", "QUEUE_CONNECTION"] {
+            want(key, Some("redis".into()), false);
+        }
+    }
+
+    if let Some((url, key)) = &p.meilisearch {
+        let unset = value("SCOUT_DRIVER").is_empty();
+        let ours = (unset || uses_meilisearch(env)) && local_url(&value("MEILISEARCH_HOST"));
+        want("SCOUT_DRIVER", Some("meilisearch".into()), ours);
+        want("MEILISEARCH_HOST", Some(url.clone()), ours);
+        want("MEILISEARCH_KEY", Some(key.clone()), ours);
+    }
+
+    if let Some(s3) = &p.s3 {
+        // A key without a local address looks like real cloud storage.
+        let endpoint = value("AWS_ENDPOINT");
+        let ours = if endpoint.is_empty() { value("AWS_ACCESS_KEY_ID").is_empty() } else { local_url(&endpoint) };
+        want("AWS_ACCESS_KEY_ID", Some(S3_ACCESS_KEY.into()), ours);
+        want("AWS_SECRET_ACCESS_KEY", Some(s3.secret.clone()), ours);
+        if value("AWS_DEFAULT_REGION").is_empty() {
+            want("AWS_DEFAULT_REGION", Some("us-east-1".into()), ours);
+        }
+        if value("AWS_BUCKET").is_empty() {
+            want("AWS_BUCKET", Some(s3.bucket.clone()), ours);
+        }
+        want("AWS_ENDPOINT", Some(s3.endpoint.clone()), ours);
+        want("AWS_USE_PATH_STYLE_ENDPOINT", Some("true".into()), ours);
+        want("FILESYSTEM_DISK", Some("s3".into()), false);
     }
 
     if p.mail {
@@ -440,26 +495,28 @@ impl Stack {
                 mail: self.settings().mailpit.enabled && self.version("mailpit").is_some(),
                 switch,
                 reverb,
+                redis: self.has_service("redis").then(|| self.settings().port("redis")),
+                meilisearch: (self.has_service("meilisearch") && requires(&site.dir, "laravel/scout"))
+                    .then(|| anyhow::Ok((self.local_url("meilisearch"), self.meilisearch_key()?)))
+                    .transpose()?,
+                s3: (self.has_service("rustfs") && uses_s3(&site.dir, &env))
+                    .then(|| anyhow::Ok(S3 { endpoint: self.local_url("rustfs"), secret: self.s3_secret()?, bucket: bucket_name(&site.name) }))
+                    .transpose()?,
             },
         ))
     }
 
     fn reverb(&self, site: &SiteInfo, env: &str) -> Result<Reverb> {
         // The same values every time for this install, so the preview matches what is written.
-        certs::site_cert(&self.root, &site.name)?;
-        let seed = fs::read(self.root.certs().join("liberty-ca.key.dpapi"))?;
-        let derive = |label: &str| {
-            let hash = Sha256::digest([seed.as_slice(), site.name.as_bytes(), label.as_bytes()].concat());
-            hash.iter().take(10).map(|b| format!("{b:02x}")).collect::<String>()
-        };
+        let derive = |label: &str| self.derived(&format!("{}{label}", site.name));
         // Each Reverb project gets its own port unless .env already names one.
         let others: Vec<String> = self.sites().into_iter().filter(|s| requires(&s.dir, "laravel/reverb")).map(|s| s.name).collect();
         let position = others.iter().position(|n| *n == site.name).unwrap_or(0) as u16;
         let port = envfile::get(env, "REVERB_SERVER_PORT").and_then(|p| p.parse().ok()).unwrap_or(8080 + position);
         let s = self.settings();
         let public = if site.https { (s.https_port, "https") } else { (s.nginx.port, "http") };
-        let id = u32::from_str_radix(&derive("id")[..6], 16).unwrap_or(1000).to_string();
-        Ok(Reverb { port, public, id, key: derive("key"), secret: derive("secret") })
+        let id = u32::from_str_radix(&derive("id")?[..6], 16).unwrap_or(1000).to_string();
+        Ok(Reverb { port, public, id, key: derive("key")?, secret: derive("secret")? })
     }
 
     /// Write the chosen keys. The previous file is copied to backups/env first.
@@ -598,6 +655,32 @@ impl Stack {
                 add("sync", drift.is_empty(), ".env settings", detail, Some("Review"));
             }
 
+            let running = |id: &str| self.services.state(id).0 == State::Running;
+            if uses_redis(env) && local(&envfile::get(env, "REDIS_HOST").unwrap_or_default()) {
+                let phpredis = envfile::get(env, "REDIS_CLIENT").is_some_and(|c| c == "predis") || self.has_phpredis(&series);
+                let detail = match (running("redis"), phpredis) {
+                    (true, true) => "Running.".to_string(),
+                    (false, _) => "This project uses Redis, and it is not running.".into(),
+                    (true, false) => format!("PHP {series} has no Redis extension switched on."),
+                };
+                add("redis", running("redis") && phpredis, "Redis", detail, Some("Set up"));
+            }
+            if uses_meilisearch(env) && local_url(&envfile::get(env, "MEILISEARCH_HOST").unwrap_or_default()) {
+                let up = running("meilisearch");
+                add("meilisearch", up, "Meilisearch", if up { "Running." } else { "This project searches with it, and it is not running." }.into(), Some("Set up"));
+            }
+            if uses_s3(dir, env) && envfile::get(env, "AWS_ENDPOINT") == Some(self.local_url("rustfs")) {
+                if !running("rustfs") {
+                    add("rustfs", false, "File storage", "RustFS is not running.".into(), Some("Set up"));
+                } else if vendor {
+                    match self.bucket(&site, env, false) {
+                        Ok(true) => add("bucket", true, "File storage", "The bucket exists.".into(), None),
+                        Ok(false) => add("bucket", false, "File storage", "The bucket does not exist yet.".into(), (!production).then_some("Create bucket")),
+                        Err(e) => add("bucket", false, "File storage", tail(&format!("{e:#}"), 3), None),
+                    }
+                }
+            }
+
             let have = envfile::keys(env);
             let example = fs::read_to_string(dir.join(".env.example")).unwrap_or_default();
             let absent: Vec<String> = envfile::keys(&example).into_iter().filter(|k| !have.contains(k)).collect();
@@ -728,6 +811,11 @@ impl Stack {
             }
             "link" => artisan(&["storage:link"])?,
             "config_clear" => artisan(&["config:clear"])?,
+            "redis" | "meilisearch" | "rustfs" => self.service_setup(id)?,
+            "bucket" => {
+                not_production()?;
+                self.bucket(&site, &env, true)?;
+            }
             "web" => {
                 self.start(&format!("php:{series}"))?;
                 self.start("nginx")?;
@@ -758,6 +846,9 @@ mod tests {
             mail: true,
             switch,
             reverb: None,
+            redis: None,
+            meilisearch: None,
+            s3: None,
         }
     }
 
@@ -787,6 +878,30 @@ mod tests {
         let own = "DB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_PORT=3307\nDB_DATABASE=x\nDB_USERNAME=app\nDB_PASSWORD=secret\n";
         let changes = plan(own, &Provides { mail: false, ..provides(None) });
         assert_eq!(changes.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["APP_URL", "DB_PORT"]);
+    }
+
+    #[test]
+    fn extra_services_are_wired_without_moving_drivers_or_cloud_keys() {
+        let all = |switch| Provides {
+            mail: false,
+            redis: Some(6380),
+            meilisearch: Some(("http://127.0.0.1:7700".into(), "k".into())),
+            s3: Some(S3 { endpoint: "http://127.0.0.1:9000".into(), secret: "s".into(), bucket: "shop".into() }),
+            ..provides(switch)
+        };
+        let stock = "APP_URL=https://shop.test\nCACHE_STORE=database\nREDIS_HOST=127.0.0.1\nREDIS_PORT=6379\nAWS_ACCESS_KEY_ID=\n";
+        let after = apply(stock, &plan(stock, &all(None)));
+        assert_eq!(envfile::get(&after, "CACHE_STORE").unwrap(), "database", "drivers are the user's choice");
+        assert_eq!(envfile::get(&after, "REDIS_PORT").unwrap(), "6380", "ready before a driver is moved");
+        assert_eq!(envfile::get(&after, "AWS_BUCKET").unwrap(), "shop");
+        assert_eq!(envfile::get(&after, "SCOUT_DRIVER").unwrap(), "meilisearch");
+        let used = apply("CACHE_STORE=redis\nREDIS_PORT=6379\n", &plan("CACHE_STORE=redis\nREDIS_PORT=6379\n", &all(None)));
+        assert_eq!(envfile::get(&used, "REDIS_PORT").unwrap(), "6380");
+
+        let cloud = "AWS_ACCESS_KEY_ID=AKIA\nAWS_SECRET_ACCESS_KEY=real\nSCOUT_DRIVER=algolia\nREDIS_HOST=cache.example.com\nCACHE_STORE=redis\n";
+        let changes = plan(cloud, &all(None));
+        assert!(changes.iter().filter(|c| c.key != "APP_URL").all(|c| !c.selected), "{changes:?}");
+        assert!(changes.iter().filter(|c| c.key.contains("SECRET") || c.key == "MEILISEARCH_KEY").all(|c| c.secret));
     }
 
     #[test]

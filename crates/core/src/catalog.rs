@@ -49,6 +49,9 @@ pub fn main_exe(service: &str) -> &'static str {
         "mariadb" => "bin/mariadbd.exe",
         "postgres" => "bin/pg_ctl.exe",
         "mailpit" => "mailpit.exe",
+        "redis" => "redis-server.exe",
+        "meilisearch" => "meilisearch.exe",
+        "rustfs" => "rustfs.exe",
         "composer" => "composer.phar",
         "node" => "node.exe",
         _ => "missing",
@@ -205,8 +208,9 @@ pub fn install(root: &Root, package: &Package, progress: &dyn Fn(u64, u64)) -> R
         .join(format!(".new-{}", package.version));
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging)?;
-    if file.extension().is_some_and(|e| e == "phar") {
-        fs::copy(&file, staging.join("composer.phar"))?;
+    // Composer and Meilisearch are a single file, not an archive.
+    if file.extension().is_some_and(|e| e == "phar" || e == "exe") {
+        fs::copy(&file, staging.join(main_exe(&package.service)))?;
     } else {
         extract(&file, &staging)?;
     }

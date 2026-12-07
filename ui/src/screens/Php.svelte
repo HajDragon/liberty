@@ -35,8 +35,8 @@
     loadExtensions().catch((err) => toast(String(err), true));
   }
 
-  async function get() {
-    if (await act('ext', () => api('get_xdebug', { series }), 'Xdebug downloaded; switch it on to load it')) loadExtensions();
+  async function get(name: string) {
+    if (await act('ext', () => api('get_extension', { series, name }), `${name} downloaded; switch it on to load it`)) loadExtensions();
   }
 
   async function add() {
@@ -130,7 +130,7 @@
             {#if e.builtin}<span class="muted small">built in</span>{/if}
             {#if e.custom}<span class="muted small">custom file</span>{/if}
             {#if e.download}
-              <button class="tiny" disabled={app.busy.ext} onclick={get}>{app.busy.ext ? 'Getting…' : 'Download'}</button>
+              <button class="tiny" disabled={app.busy.ext} onclick={() => get(e.name)}>{app.busy.ext ? 'Getting…' : 'Download'}</button>
             {:else}
               <button class="ghost tiny" disabled={!e.enabled} onclick={() => details(e.name)}>Details</button>
             {/if}

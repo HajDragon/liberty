@@ -33,6 +33,18 @@ const XDEBUG: [(&str, &str, &str); 6] = [
     ("8.5", "vs17", "0a0d52bf276dad7e5f90ac30a5110b3119d291b20c118be0cb7f5752064f1811"),
 ];
 
+const PHPREDIS_VERSION: &str = "6.3.0";
+/// PHP series, compiler and SHA-256 recorded by Liberty; php.net publishes none.
+const PHPREDIS: [(&str, &str, &str); 7] = [
+    ("7.4", "vc15", "c74f1fb5500b493050839330b4cbfb84dafc07da99b898939ac4b690fe74de1a"),
+    ("8.0", "vs16", "9d3143049d3c27e715ea92a023dfab92389df985aec224d6ed9d092b4ba5ea9a"),
+    ("8.1", "vs16", "952ec845408e343f273eab109e62a9c7732178d93985120736da4a171d41b9b0"),
+    ("8.2", "vs16", "b2b730b99b97352212b338c01f7dde577857e31c5f8e1d011ec2871e63f8f87c"),
+    ("8.3", "vs16", "519fc1bdf54323d3ab08443c66f77e783d314c13b532e27cc8b390def7f81b60"),
+    ("8.4", "vs17", "6db881ed172703962002d7e02dacc8ddb3f789904c648fee3e6ceec1319679cd"),
+    ("8.5", "vs17", "481d6d1af45060ab41af6abe250faa270276fc47a493badc2e178024cdf6e255"),
+];
+
 /// Extension names switched on by `extension=` lines in an ini file.
 fn ini_extensions(text: &str) -> Vec<String> {
     text.lines()
@@ -173,9 +185,11 @@ impl Stack {
                 );
             }
         }
-        if !all.contains_key("xdebug") && XDEBUG.iter().any(|x| x.0 == series) {
-            let name = "xdebug".to_string();
-            all.insert(name.clone(), Extension { name, enabled: false, builtin: false, custom: false, download: true });
+        for (name, builds) in [("xdebug", &XDEBUG[..]), ("redis", &PHPREDIS[..])] {
+            if !all.contains_key(name) && builds.iter().any(|x| x.0 == series) {
+                let name = name.to_string();
+                all.insert(name.clone(), Extension { name, enabled: false, builtin: false, custom: false, download: true });
+            }
         }
         let custom = crate::config::custom_files(&self.root, &format!("php:{series}"));
         for file in custom {
@@ -197,6 +211,18 @@ impl Stack {
         let file = catalog::fetch(&self.root, &url, sha256, &|_, _| {})?;
         fs::copy(file, target)?;
         Ok(())
+    }
+
+    /// Download phpredis for one PHP series from php.net and check it.
+    pub fn get_phpredis(&self, series: &str) -> Result<()> {
+        let (_, compiler, sha256) = *PHPREDIS.iter().find(|x| x.0 == series).context("no Redis extension for this PHP yet")?;
+        let url = format!("https://downloads.php.net/~windows/pecl/releases/redis/{PHPREDIS_VERSION}/php_redis-{PHPREDIS_VERSION}-{series}-nts-{compiler}-x64.zip");
+        let target = self.php_exe(series)?.parent().context("PHP folder")?.join("ext").join("php_redis.dll");
+        let file = catalog::fetch(&self.root, &url, sha256, &|_, _| {})?;
+        let mut archive = zip::ZipArchive::new(fs::File::open(file)?)?;
+        let mut dll = Vec::new();
+        archive.by_name("php_redis.dll")?.read_to_end(&mut dll)?;
+        write_atomic(&target, dll)
     }
 
     /// Turning one on starts PHP once to check it loads; a warning undoes the change.

@@ -110,7 +110,7 @@ impl App {
                     })
                     .collect();
                 // Versions the user dropped into bin/ by hand.
-                for service in ["nginx", "php", "mysql", "mariadb", "postgres", "mailpit", "composer", "node"] {
+                for service in ["nginx", "php", "mysql", "mariadb", "postgres", "mailpit", "redis", "meilisearch", "rustfs", "composer", "node"] {
                     for version in catalog::installed(&stack.root, service) {
                         if !rows.iter().any(|r| r["service"] == service && r["version"] == version.as_str()) {
                             rows.push(json!({ "service": service, "version": version, "size_mb": 0,
@@ -219,7 +219,11 @@ impl App {
             "php_set_workers" => json!(stack.php_set_workers(&series()?, arg(a, "workers")?)?),
             "extensions" => json!(stack.extensions(&series()?)?),
             "set_extension" => json!(stack.set_extension(&series()?, &name()?, arg(a, "enabled")?)?),
-            "get_xdebug" => json!(stack.get_xdebug(&series()?)?),
+            "get_extension" => json!(match name()?.as_str() {
+                "xdebug" => stack.get_xdebug(&series()?)?,
+                "redis" => stack.get_phpredis(&series()?)?,
+                _ => bail!("no download for that extension"),
+            }),
             "add_extension" => json!(stack.add_extension(&series()?, &arg::<PathBuf>(a, "path")?)?),
             "extension_info" => json!(stack.extension_info(&series()?, &name()?)?),
             "php_directives" => json!(stack.php_directives(&series()?)?),
@@ -284,7 +288,9 @@ impl App {
             "queue" => json!(stack.queue(&name()?)?),
             "queue_action" => json!(stack.queue_action(&name()?, &id()?, &arg::<Option<String>>(a, "job")?.unwrap_or_default())?),
             "mail_status" => json!(stack.mail_status(&name()?)?),
-            "mail_setup" => json!(stack.mail_setup()?),
+            "service_setup" => json!(stack.service_setup(&id()?)?),
+            "project_services" => json!(stack.project_services(&name()?)?),
+            "service_require" => json!(stack.service_require(&name()?, &id()?)?),
             "mail_list" => json!(stack.mail_list(arg::<Option<String>>(a, "name")?.as_deref())?),
             "mail_message" => json!(stack.mail_message(&id()?)?),
             "mail_delete" => json!(stack.mail_delete(&arg::<Vec<String>>(a, "ids")?)?),
@@ -323,6 +329,11 @@ impl App {
                     "mailpit" => {
                         util::command("explorer")
                             .arg(format!("http://127.0.0.1:{}", stack.settings().mailpit.port))
+                            .spawn()?;
+                    }
+                    "rustfs" => {
+                        util::command("explorer")
+                            .arg(format!("http://127.0.0.1:{}", stack.settings().rustfs.port + 1))
                             .spawn()?;
                     }
                     "folder" => {

@@ -57,7 +57,7 @@
 
   <section class="glass card col">
     <div class="row between">
-      <h2>Waiting <span class="muted small">{queue.driver === 'database' ? queue.waiting : ''}</span></h2>
+      <h2>Waiting <span class="muted small">{['database', 'redis'].includes(queue.driver) ? queue.waiting : ''}</span></h2>
       <div class="row">
         <button disabled={app.busy.laravel} onclick={() => run('once')}>Run one job</button>
         <button class="danger" disabled={!queue.waiting} onclick={() => run('clear')}>Clear</button>

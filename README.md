@@ -38,7 +38,14 @@ Each project also has these tabs:
   inside the project.
 - **Artisan:** run any command by its full name. Commands that keep running or
   need a terminal are refused.
-- **Queue:** waiting jobs (database queue only) and failed jobs, with retry.
+- **Queue:** waiting jobs (listed for the database queue, counted for Redis) and
+  failed jobs, with retry.
+
+**Services** on the Overview tab installs and starts Redis, Meilisearch and
+RustFS (S3 storage), all reachable from this PC only. The `.env` card then
+connects the project; moving cache, sessions, queue or files to them is offered
+but left unticked. Redis on Windows is a community build. PHP 8.6 has no Redis
+extension yet.
 
 ## Build
 

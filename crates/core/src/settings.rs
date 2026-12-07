@@ -87,6 +87,9 @@ pub struct Settings {
     pub mariadb: Server,
     pub postgres: Server,
     pub mailpit: Server,
+    pub redis: Server,
+    pub meilisearch: Server,
+    pub rustfs: Server,
     pub php: BTreeMap<String, Php>,
     pub sites: BTreeMap<String, Site>,
 }
@@ -112,6 +115,10 @@ impl Default for Settings {
             mariadb: server(false, 3306),
             postgres: server(false, 5432),
             mailpit: server(false, 8025),
+            redis: server(false, 6379),
+            meilisearch: server(false, 7700),
+            // The web console takes the next port.
+            rustfs: server(false, 9000),
             php: BTreeMap::new(),
             sites: BTreeMap::new(),
         }
@@ -140,6 +147,9 @@ impl Settings {
             "mariadb" => Some(&self.mariadb),
             "postgres" => Some(&self.postgres),
             "mailpit" => Some(&self.mailpit),
+            "redis" => Some(&self.redis),
+            "meilisearch" => Some(&self.meilisearch),
+            "rustfs" => Some(&self.rustfs),
             _ => None,
         }
     }
@@ -151,6 +161,9 @@ impl Settings {
             "mariadb" => Some(&mut self.mariadb),
             "postgres" => Some(&mut self.postgres),
             "mailpit" => Some(&mut self.mailpit),
+            "redis" => Some(&mut self.redis),
+            "meilisearch" => Some(&mut self.meilisearch),
+            "rustfs" => Some(&mut self.rustfs),
             _ => None,
         }
     }

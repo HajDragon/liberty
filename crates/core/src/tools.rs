@@ -239,6 +239,13 @@ if ($out['driver'] === 'database') {
         $out['errors'][] = strtok($e->getMessage(), "\n");
     }
 }
+if ($out['driver'] === 'redis') {
+    try {
+        $out['waiting'] = Illuminate\Support\Facades\Queue::connection($name)->size();
+    } catch (Throwable $e) {
+        $out['errors'][] = strtok($e->getMessage(), "\n");
+    }
+}
 try {
     $failed = collect($app->make('queue.failer')->all());
     $out['failed_total'] = $failed->count();

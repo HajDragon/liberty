@@ -32,7 +32,7 @@
   });
 
   async function setUp() {
-    await act('laravel', () => api('mail_setup'), 'Mailpit is running');
+    await act('laravel', () => api('service_setup', { id: 'mailpit' }), 'Mailpit is running');
     load();
   }
 

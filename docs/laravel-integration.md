@@ -238,6 +238,7 @@ other idea depends on the project model, and it is where Herd is weakest.
 4. **Daily tools:** logs, mail, migrations and snapshots, Artisan, queue view.
    Built. Not in it: opening a log line in an editor, forms for Artisan options.
 5. **Services:** Redis, Meilisearch, RustFS.
+   Built. Not in it: Garnet, MongoDB, several copies of one service.
 6. **Agents:** command line, MCP server, Boost.
 7. **Advanced:** debug window, workspaces, sharing, deploys.
 

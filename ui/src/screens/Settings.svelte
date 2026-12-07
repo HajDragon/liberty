@@ -7,7 +7,7 @@
   type Option = { key: string; label: string; group: string; kind: string; default: string; help: string; choices?: string[] };
   type Directive = { name: string; value: string; help: string };
 
-  const services = $derived(app.overview!.services.filter((s) => s.id !== 'mailpit' && s.installed));
+  const services = $derived(app.overview!.services.filter((s) => !['mailpit', 'redis', 'meilisearch', 'rustfs'].includes(s.id) && s.installed));
   let id = $state(app.focus || '');
   let tab = $state<'common' | 'all' | 'custom' | 'generated'>(app.query ? 'all' : 'common');
   let schema = $state<Record<string, Option[]>>({});

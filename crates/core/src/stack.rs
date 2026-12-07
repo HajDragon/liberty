@@ -48,6 +48,9 @@ fn label(id: &str) -> String {
         "mariadb" => "MariaDB".into(),
         "postgres" => "PostgreSQL".into(),
         "mailpit" => "Mailpit".into(),
+        "redis" => "Redis".into(),
+        "meilisearch" => "Meilisearch".into(),
+        "rustfs" => "RustFS".into(),
         _ => id.replace("php:", "PHP "),
     }
 }
@@ -78,7 +81,7 @@ impl Stack {
     }
 
     fn adopt(&self) {
-        for id in DATABASES {
+        for id in DATABASES.into_iter().chain(["redis"]) {
             if let Ok(launch) = self.launch(id) {
                 self.services.adopt(id, &launch);
             }
@@ -164,7 +167,7 @@ impl Stack {
                 .map(|v| format!("php:{}", catalog::series("php", v))),
         );
         ids.extend(DATABASES.iter().map(|s| s.to_string()));
-        ids.push("mailpit".into());
+        ids.extend(["mailpit", "redis", "meilisearch", "rustfs"].map(String::from));
         ids
     }
 
@@ -315,6 +318,47 @@ impl Stack {
                     ),
                 ));
             }
+            "redis" => {
+                // The data folder is the working folder: this build mangles Windows paths in --dir.
+                launch.cwd = config::data_dir(root, id, &version);
+                let port = port.to_string();
+                // Its own log file, relative for the same reason; output sent to a pipe stays buffered.
+                launch.log = root.logs().join("redis.log");
+                let args = ["--bind", "127.0.0.1", "--port", &port, "--logfile", "../../../logs/redis.log"];
+                launch.processes.push((s.port(id), Cmd::new(dir.join("redis-server.exe"), &args)));
+                // A proper shutdown saves the data first.
+                launch.stop = Some(Cmd::new(dir.join("redis-cli.exe"), &["-h", "127.0.0.1", "-p", &port, "shutdown"]));
+                launch.kill_with_app = false;
+                launch.careful = true;
+            }
+            "meilisearch" => {
+                let data = config::data_dir(root, id, &version);
+                let mut cmd = Cmd::new(
+                    dir.join("meilisearch.exe"),
+                    &[
+                        "--http-addr", &format!("127.0.0.1:{port}"), "--env", "development", "--no-analytics",
+                        "--db-path", &slashes(&data.join("db")), "--dump-dir", &slashes(&data.join("dumps")),
+                        "--snapshot-dir", &slashes(&data.join("snapshots")),
+                    ],
+                );
+                // Without a key any web page in your browser could read the indexes.
+                cmd.env.push(("MEILI_MASTER_KEY".into(), self.meilisearch_key()?));
+                launch.processes.push((port, cmd));
+                launch.cwd = data;
+            }
+            "rustfs" => {
+                let data = config::data_dir(root, id, &version);
+                let mut cmd = Cmd::new(dir.join("rustfs.exe"), &[&slashes(&data.join("files"))]);
+                cmd.env = vec![
+                    ("RUSTFS_ADDRESS".into(), format!("127.0.0.1:{port}")),
+                    ("RUSTFS_CONSOLE_ENABLE".into(), "true".into()),
+                    ("RUSTFS_CONSOLE_ADDRESS".into(), format!("127.0.0.1:{}", port + 1)),
+                    ("RUSTFS_ACCESS_KEY".into(), crate::extras::S3_ACCESS_KEY.into()),
+                    ("RUSTFS_SECRET_KEY".into(), self.s3_secret()?),
+                ];
+                launch.processes.push((port, cmd));
+                launch.cwd = data;
+            }
             _ => bail!("unknown service {id}"),
         }
         Ok(launch)
@@ -346,6 +390,8 @@ impl Stack {
                 self.init_postgres(&version, &conf)?;
             }
             "mailpit" => {}
+            "redis" | "meilisearch" => fs::create_dir_all(config::data_dir(root, id, &version))?,
+            "rustfs" => fs::create_dir_all(config::data_dir(root, id, &version).join("files"))?,
             _ => {
                 let series = id.strip_prefix("php:").context("unknown service")?;
                 let ini = root.generated().join("php").join(series).join("php.ini");

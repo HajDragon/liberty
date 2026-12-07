@@ -6,7 +6,7 @@
 
   type Package = { service: string; version: string; size_mb: number; note: string; installed: boolean; listed: boolean };
 
-  const names: Record<string, string> = { nginx: 'Nginx', php: 'PHP', mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', mailpit: 'Mailpit', composer: 'Composer', node: 'Node' };
+  const names: Record<string, string> = { nginx: 'Nginx', php: 'PHP', mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', redis: 'Redis', meilisearch: 'Meilisearch', rustfs: 'RustFS', mailpit: 'Mailpit', composer: 'Composer', node: 'Node' };
   let packages = $state<Package[]>([]);
   let active = $state<Record<string, string>>({});
   const services = $derived(

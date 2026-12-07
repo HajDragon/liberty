@@ -13,10 +13,11 @@
   type Check = { id: string; ok: boolean; title: string; detail: string; fix: string | null };
   type Change = { key: string; from: string | null; to: string | null; secret: boolean; selected: boolean };
 
+  type Service = { id: string; label: string; purpose: string; installed: boolean; running: boolean; used: boolean; missing: string[] };
   type Process = { kind: string; label: string; command: string; state: string; message: string; url: string | null };
 
   // Repairs "Set up project" may run by itself, in this order.
-  const AUTO = ['php', 'composer', 'extensions', 'env', 'install', 'key', 'start_db', 'database', 'link', 'config_clear', 'node', 'npm', 'assets'];
+  const AUTO = ['php', 'composer', 'extensions', 'env', 'install', 'key', 'redis', 'meilisearch', 'rustfs', 'start_db', 'database', 'bucket', 'link', 'config_clear', 'node', 'npm', 'assets'];
   const DATABASES = [['sqlite', 'SQLite'], ['mysql', 'MySQL'], ['mariadb', 'MariaDB'], ['pgsql', 'PostgreSQL']];
 
   const projects = $derived(app.overview!.sites.filter((s) => s.laravel).map((s) => s.name));
@@ -29,6 +30,7 @@
   let tab = $state('overview');
   const TABS = [['overview', 'Overview'], ['logs', 'Logs'], ['mail', 'Mail'], ['database', 'Database'], ['artisan', 'Artisan'], ['queue', 'Queue']];
   let processes = $state<Process[]>([]);
+  let services = $state<Service[]>([]);
   let output = $state<{ kind: string; label: string; text: string } | null>(null);
 
   const busy = $derived(!!app.busy.laravel);
@@ -46,6 +48,7 @@
     checks = [];
     changes = [];
     processes = [];
+    services = [];
     target = null;
     if (current) load(current);
   });
@@ -78,6 +81,23 @@
     load();
   }
 
+  async function setUpService(s: Service) {
+    step = s.label;
+    await act('laravel', () => api('service_setup', { id: s.id }), `${s.label} is running`);
+    step = '';
+    load();
+  }
+
+  async function addPackages(s: Service) {
+    const of = name;
+    const body = `Runs composer require ${s.missing.join(' ')}, which changes composer.json and runs the packages' scripts.`;
+    if ((await ask({ title: `Add ${s.label} support to ${of}?`, body, confirm: 'Add packages' })) === null) return;
+    step = 'Composer';
+    await act('laravel', () => api('service_require', { name: of, id: s.id }), 'Packages added');
+    step = '';
+    load();
+  }
+
   async function showOutput(p: Process) {
     try {
       output = { kind: p.kind, label: p.label, text: await api('app_log', { name, id: p.kind }) };
@@ -92,6 +112,8 @@
       const plan = h.some((c) => c.id === 'env' && c.ok) && !p.production ? await api<Change[]>('env_plan', { name: of, database: target }) : [];
       if (of !== name) return;
       [project, checks, changes] = [p, h, plan];
+      const found = await api<Service[]>('project_services', { name: of });
+      if (of === name) services = found;
       await loadProcesses(of);
     } catch (e) {
       toast(String(e), true);
@@ -303,6 +325,30 @@
           {/each}
         </ul>
         <span class="muted small">They stop when Liberty quits. The queue picks up code changes by itself.</span>
+      </section>
+    {/if}
+
+    {#if services.length}
+      <section class="glass card col">
+        <h2>Services</h2>
+        <ul>
+          {#each services as s (s.id)}
+            <li>
+              <span class={s.running ? 'ok' : s.used ? 'warn' : 'muted'} aria-label={s.running ? 'running' : 'stopped'}>{!s.running && s.used ? '!' : '●'}</span>
+              <span class="grow">
+                <b>{s.label}</b> <span class="muted small">{s.running ? 'running' : s.installed ? 'stopped' : 'not installed'}{s.used ? ' · used by this project' : ''}</span><br />
+                <span class="muted small">{s.purpose}</span>
+              </span>
+              {#if s.missing.length && checks.some((c) => c.id === 'install' && c.ok) && !project.production}
+                <button class="tiny" disabled={busy} onclick={() => addPackages(s)}>Add to project</button>
+              {/if}
+              {#if !s.running}
+                <button class="tiny" disabled={busy} onclick={() => setUpService(s)}>{s.installed ? 'Start' : 'Install and start'}</button>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+        <span class="muted small">After starting one, apply the .env changes below to connect the project.</span>
       </section>
     {/if}
 
