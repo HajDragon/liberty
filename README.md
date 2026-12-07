@@ -24,7 +24,9 @@ a project whose `APP_ENV` is `production`.
 
 **Processes** runs Vite, the queue, the scheduler and Reverb for each project;
 they stop with Liberty. Vite uses the site's certificate (no `vite.config.js`
-edits) and needs `name.test` in the hosts file. Node on your PC is used; without
+edits) and needs `name.test` in the hosts file. A project whose `vite.config`
+sets `server.host` to `localhost` or `127.0.0.1` gets plain-http Vite, as it
+would without Liberty. Node on your PC is used; without
 one, install it on the Packages screen. `.nvmrc` is not read.
 
 Each project also has these tabs:
