@@ -35,6 +35,14 @@ const KINDS: [(&str, &str, &str); 4] = [
     ("reverb", "Reverb", "artisan reverb:start"),
 ];
 
+/// The kind becomes part of file names and a command line, so only the four exist.
+fn known(kind: &str) -> Result<()> {
+    if !KINDS.iter().any(|(k, ..)| *k == kind) {
+        bail!("unknown process");
+    }
+    Ok(())
+}
+
 fn id(name: &str, kind: &str) -> String {
     format!("app:{name}:{kind}")
 }
@@ -212,6 +220,7 @@ impl Stack {
     }
 
     pub fn app_start(&self, name: &str, kind: &str) -> Result<()> {
+        known(kind)?;
         let site = self.site(name)?;
         let id = id(name, kind);
         if self.services.state(&id).0 == State::Running {
@@ -222,14 +231,13 @@ impl Stack {
     }
 
     pub fn app_stop(&self, name: &str, kind: &str) -> Result<()> {
+        known(kind)?;
         self.services.stop(&id(name, kind), false)
     }
 
     pub fn app_log(&self, name: &str, kind: &str) -> Result<String> {
         self.site(name)?;
-        if !KINDS.iter().any(|(k, ..)| *k == kind) {
-            bail!("unknown process");
-        }
+        known(kind)?;
         let file = self.root.logs().join(format!("app-{name}-{kind}.log"));
         Ok(without_ansi(&tail_file(&file, 40_000)))
     }
@@ -251,6 +259,12 @@ mod tests {
         drop(server);
         assert!(stale_hot(&dir), "{url}");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_the_four_processes_exist() {
+        assert!(known("vite").is_ok());
+        assert!(known("../x").is_err() && known("serve").is_err());
     }
 
     #[test]
