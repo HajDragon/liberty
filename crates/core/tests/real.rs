@@ -77,6 +77,9 @@ fn web_stack_serves_a_site_over_https() {
         };
         assert_eq!(https("/"), "shop on 8.5 https=on");
         assert_eq!(https("/some/pretty/url"), "shop on 8.5 https=on");
+        // Large response headers, as Laravel sends for preloaded assets, do not become a 502.
+        fs::write(site.join("big.php"), "<?php header('Link: ' . str_repeat('a', 30000)); echo 'big';").unwrap();
+        assert_eq!(https("/big.php"), "big");
 
         // A per-site PHP version takes effect, with both pools running.
         stack.save_site("shop", Site { php: "8.4".into(), ..Site::default() }).unwrap();

@@ -239,11 +239,13 @@ fn site_conf(root: &Root, s: &Settings, v: &BTreeMap<String, String>, nginx_dir:
     Ok(out)
 }
 
+// The buffers: Laravel lists every built asset in a Link header, which overflows nginx's 4k default (502).
 fn php_location(nginx_dir: &Path, series: &str, v: &BTreeMap<String, String>) -> Result<String> {
     Ok(format!(
         "    location ~ \\.php$ {{\n        try_files $uri =404;\n        include \"{}\";\n        \
          fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;\n        \
-         fastcgi_read_timeout {};\n        fastcgi_pass {};\n    }}\n",
+         fastcgi_read_timeout {};\n        \
+         fastcgi_buffer_size 64k;\n        fastcgi_buffers 8 64k;\n        fastcgi_pass {};\n    }}\n",
         safe_path(&nginx_dir.join("conf/fastcgi_params"))?,
         v["fastcgi_read_timeout"],
         php_upstream(series)
