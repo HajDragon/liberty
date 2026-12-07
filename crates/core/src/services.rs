@@ -196,6 +196,16 @@ impl Supervisor {
         }
     }
 
+    /// Replace one variable of the stored stop command, or drop it when empty.
+    pub fn set_stop_env(&self, id: &str, key: &str, value: &str) {
+        let mut procs = self.lock();
+        let Some(stop) = procs.get_mut(id).and_then(|p| p.launch.as_mut()?.stop.as_mut()) else { return };
+        stop.env.retain(|(k, _)| k != key);
+        if !value.is_empty() {
+            stop.env.push((key.to_string(), value.to_string()));
+        }
+    }
+
     fn fail(&self, id: &str, message: String) {
         let mut proc = Proc::new(State::Failed);
         proc.message = message;

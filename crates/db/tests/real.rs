@@ -181,6 +181,32 @@ fn exercise(stack: &Stack, engine: &str, port: u16) {
     }
     drop(Conn::open(&target(engine, port, "", "")).unwrap());
 
+    // A password set while the server runs must not stop Devstack from stopping it.
+    drop((admin, db));
+    let mut admin = Conn::open(&target(engine, port, "", "")).unwrap();
+    run(&mut admin, engine, json!({"action":"set_password","user":root_user,"host":"localhost","password":"s3cret"}));
+    drop(admin);
+    let stored = devstack_core::util::protect("s3cret").unwrap();
+    stack.update(|s| s.server_mut(engine).unwrap().password = stored).unwrap();
+    if pg {
+        stack.set_postgres_auth(true).unwrap();
+    }
+    stack.restart(engine).unwrap_or_else(|e| panic!("{engine} restart with a password: {e:#}"));
+    stack
+        .apply(engine, |s| {
+            s.server_mut(engine).unwrap().values.insert("max_connections".into(), "88".into());
+        })
+        .unwrap_or_else(|e| panic!("{engine} config save with a password: {e:#}"));
+    let mut admin = Conn::open(&target(engine, port, "s3cret", "")).unwrap();
+    run(&mut admin, engine, json!({"action":"set_password","user":root_user,"host":"localhost","password":""}));
+    if pg {
+        stack.set_postgres_auth(false).unwrap();
+    }
+    stack.update(|s| s.server_mut(engine).unwrap().password = String::new()).unwrap();
+    stack.restart(engine).unwrap_or_else(|e| panic!("{engine} restart without a password: {e:#}"));
+    let mut admin = Conn::open(&target(engine, port, "", "")).unwrap();
+    let mut db = Conn::open(&target(engine, port, "", database)).unwrap();
+
     // ---------- cleanup ----------
     run(&mut db, engine, json!({"action":"drop_foreign_key","schema":schema,"name":"pets","constraint":"fk_pet_owner"}));
     run(&mut db, engine, json!({"action":"drop_index","schema":schema,"name":"people","index":"people_name","primary":false}));
@@ -208,4 +234,49 @@ fn mariadb_editor() {
 #[ignore]
 fn postgres_editor() {
     editor("postgres", "18.7-3");
+}
+
+/// The calls behind "Copy to…": back up on one server, create and restore on the other.
+#[test]
+#[ignore]
+fn copy_between_mysql_and_mariadb() {
+    let root = PathBuf::from(std::env::var("DEVSTACK_TEST_ROOT").expect("set DEVSTACK_TEST_ROOT"));
+    let stack = Stack::open(root).unwrap();
+    stack
+        .update(|s| {
+            for id in ["mysql", "mariadb"] {
+                let server = s.server_mut(id).unwrap();
+                server.port = 13306;
+                server.enabled = true;
+                server.password = String::new();
+            }
+        })
+        .unwrap();
+    stack.start("mysql").unwrap();
+    stack.start("mariadb").unwrap();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        for (from, to) in [("mysql", "mariadb"), ("mariadb", "mysql")] {
+            let database = format!("copy_from_{from}");
+            let open = |engine: &str, db: &str| Conn::open(&target(engine, stack.settings().port(engine), "", db)).unwrap();
+            for engine in [from, to] {
+                open(engine, "").query(&format!("DROP DATABASE IF EXISTS {database}"), 1).unwrap();
+            }
+            run(&mut open(from, ""), from, json!({"action":"create_database","name":database}));
+            let mut source = open(from, &database);
+            source.query("CREATE TABLE t (id int primary key, v varchar(100), j json, at datetime default current_timestamp)", 1).unwrap();
+            source.query("INSERT INTO t (id, v, j) VALUES (1, 'ünï 漢字 😀', '{\"a\":1}')", 1).unwrap();
+            let file = stack.backup(from, &database).unwrap();
+            run(&mut open(to, ""), to, json!({"action":"create_database","name":database}));
+            stack.restore_across(to, &database, &file).unwrap_or_else(|e| panic!("{from} -> {to}: {e:#}"));
+            let copied = open(to, &database).query("SELECT v FROM t", 5).unwrap();
+            assert_eq!(copied[0].rows[0][0].as_deref(), Some("ünï 漢字 😀"));
+            for engine in [from, to] {
+                open(engine, "").query(&format!("DROP DATABASE {database}"), 1).unwrap();
+            }
+            fs::remove_file(file).unwrap();
+        }
+    }));
+    stack.stop("mariadb", false).unwrap();
+    stack.stop("mysql", false).unwrap();
+    result.unwrap();
 }

@@ -86,10 +86,8 @@ impl Stack {
                     bail!("PHP {series} is used by: {}", explicit.join(", "));
                 }
             }
-            self.stop(&format!("php:{series}"), false)?;
-        } else {
-            self.stop(&format!("php:{series}"), false)?;
         }
+        self.stop(&format!("php:{series}"), false)?;
         catalog::uninstall(&self.root, "php", version)?;
         self.refresh_sites()
     }

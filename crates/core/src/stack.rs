@@ -412,6 +412,10 @@ impl Stack {
     }
 
     pub fn stop(&self, id: &str, force: bool) -> Result<()> {
+        // The password may have changed since the server was started.
+        if matches!(id, "mysql" | "mariadb") {
+            self.services.set_stop_env(id, "MYSQL_PWD", &self.password(id).unwrap_or_default());
+        }
         self.services.stop(id, force)
     }
 

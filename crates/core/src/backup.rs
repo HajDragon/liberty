@@ -68,6 +68,18 @@ impl Stack {
         Ok(())
     }
 
+    /// Restore a dump taken on the other of MySQL and MariaDB.
+    pub fn restore_across(&self, to: &str, database: &str, file: &Path) -> Result<()> {
+        if to != "mysql" {
+            return self.restore(to, database, file);
+        }
+        let adapted = file.with_extension("for-mysql.sql");
+        fs::write(&adapted, mysql_collations(&fs::read_to_string(file).context("the dump is not UTF-8")?))?;
+        let result = self.restore(to, database, &adapted);
+        let _ = fs::remove_file(&adapted);
+        result
+    }
+
     /// SQL files in backups/, newest first.
     pub fn backups(&self) -> Vec<Backup> {
         let mut list: Vec<(std::time::SystemTime, Backup)> = fs::read_dir(self.root.backups())
@@ -101,6 +113,32 @@ impl Stack {
         let file = self.root.backups().join(format!("{engine}-{safe}-{}.sql", stamp()));
         self.dump(engine, database, &file)?;
         Ok(file)
+    }
+}
+
+/// MariaDB's uca1400 collations do not exist in MySQL. Row data is left alone.
+fn mysql_collations(dump: &str) -> String {
+    dump.split_inclusive('\n')
+        .map(|line| {
+            if line.starts_with('(') || line.starts_with("INSERT ") {
+                return line.to_string();
+            }
+            line.replace("uca1400_nopad_", "uca1400_")
+                .replace("uca1400_ai_ci", "0900_ai_ci")
+                .replace("uca1400_as_ci", "0900_as_ci")
+                .replace("uca1400_as_cs", "0900_as_cs")
+                .replace("uca1400_ai_cs", "0900_as_cs")
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn collations_change_in_definitions_but_not_in_data() {
+        let dump = ") COLLATE=utf8mb4_uca1400_ai_ci;\nINSERT INTO `t` VALUES\n('uca1400_ai_ci');\n";
+        let out = super::mysql_collations(dump);
+        assert_eq!(out, ") COLLATE=utf8mb4_0900_ai_ci;\nINSERT INTO `t` VALUES\n('uca1400_ai_ci');\n");
     }
 }
 

@@ -384,7 +384,7 @@ impl App {
                 for sql in statements(Dialect::MySql, &Action::CreateDatabase { name: database.clone() })? {
                     target.query(&sql, 1)?;
                 }
-                json!(stack.restore(&to, &database, &file)?)
+                json!(stack.restore_across(&to, &database, &file)?)
             }
             "set_admin_password" => self.set_admin_password(&arg::<String>(a, "engine")?, &arg::<String>(a, "password")?)?,
             "remember_password" => {
