@@ -1,0 +1,803 @@
+//! The one object the app talks to: settings plus running services.
+
+use crate::{
+    catalog, certs,
+    config::{self, NginxInput},
+    hosts,
+    services::{Cmd, Launch, State, Supervisor},
+    settings::{Settings, Site},
+    sites::{self, SiteInfo},
+    util::{command, run, slashes, stamp, tail, text, unprotect, write_atomic, Root},
+};
+use anyhow::{anyhow, bail, Context, Result};
+use serde::Serialize;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard},
+};
+
+pub const DATABASES: [&str; 3] = ["mysql", "mariadb", "postgres"];
+const PG_MARK: &str = "# devstack include";
+
+#[derive(Serialize)]
+pub struct Status {
+    pub id: String,
+    pub label: String,
+    pub state: State,
+    pub version: String,
+    pub port: u16,
+    pub enabled: bool,
+    pub installed: bool,
+    pub pid: Option<u32>,
+    pub message: String,
+}
+
+pub struct Stack {
+    pub root: Root,
+    settings: Mutex<Settings>,
+    pub services: Supervisor,
+    /// Serialises config changes so two saves cannot interleave.
+    changes: Mutex<()>,
+}
+
+fn label(id: &str) -> String {
+    match id {
+        "nginx" => "Nginx".into(),
+        "mysql" => "MySQL".into(),
+        "mariadb" => "MariaDB".into(),
+        "postgres" => "PostgreSQL".into(),
+        "mailpit" => "Mailpit".into(),
+        _ => id.replace("php:", "PHP "),
+    }
+}
+
+impl Stack {
+    pub fn open(root: PathBuf) -> Result<Stack> {
+        let root = Root(root);
+        root.create_all()?;
+        let settings = Settings::load(&root)?;
+        let index = root.www().join("index.php");
+        if !index.exists() && !root.www().join("index.html").exists() {
+            write_atomic(&index, include_str!("welcome.php"))?;
+        }
+        let stack = Stack {
+            services: Supervisor::new(root.clone()),
+            root,
+            settings: Mutex::new(settings),
+            changes: Mutex::new(()),
+        };
+        stack.adopt();
+        Ok(stack)
+    }
+
+    fn adopt(&self) {
+        for id in DATABASES {
+            if let Ok(launch) = self.launch(id) {
+                self.services.adopt(id, &launch);
+            }
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Settings> {
+        self.settings.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.lock().clone()
+    }
+
+    /// Change settings that need no validation or restart.
+    pub fn update(&self, change: impl FnOnce(&mut Settings)) -> Result<()> {
+        let mut s = self.lock();
+        let mut new = s.clone();
+        change(&mut new);
+        new.save(&self.root)?;
+        *s = new;
+        Ok(())
+    }
+
+    // ---------- versions ----------
+
+    /// Installed PHP, newest patch of each series, newest first.
+    pub fn php_versions(&self) -> Vec<String> {
+        let mut seen = Vec::new();
+        catalog::installed(&self.root, "php")
+            .into_iter()
+            .filter(|v| {
+                let series = catalog::series("php", v);
+                let new = !seen.contains(&series);
+                seen.push(series);
+                new
+            })
+            .collect()
+    }
+
+    fn version_with(&self, s: &Settings, id: &str) -> Option<String> {
+        if let Some(series) = id.strip_prefix("php:") {
+            let pinned = s.php.get(series).map(|p| p.version.clone()).unwrap_or_default();
+            let all: Vec<String> = catalog::installed(&self.root, "php")
+                .into_iter()
+                .filter(|v| catalog::series("php", v) == series)
+                .collect();
+            return all.iter().find(|v| **v == pinned).or_else(|| all.first()).cloned();
+        }
+        let all = catalog::installed(&self.root, id);
+        let pinned = s.server(id).map(|s| s.version.as_str()).unwrap_or("");
+        all.iter().find(|v| *v == pinned).or_else(|| all.first()).cloned()
+    }
+
+    pub fn version(&self, id: &str) -> Option<String> {
+        self.version_with(&self.settings(), id)
+    }
+
+    fn need_version(&self, s: &Settings, id: &str) -> Result<String> {
+        self.version_with(s, id)
+            .ok_or_else(|| anyhow!("{} is not installed yet", label(id)))
+    }
+
+    /// Absolute path of a program belonging to the active version.
+    pub fn tool(&self, id: &str, relative: &str) -> Result<PathBuf> {
+        let s = self.settings();
+        let version = self.need_version(&s, id)?;
+        let dir = if id.starts_with("php:") { "php" } else { id };
+        Ok(self.root.version_dir(dir, &version).join(relative))
+    }
+
+    pub fn password(&self, id: &str) -> Result<String> {
+        unprotect(&self.settings().server(id).map(|s| s.password.clone()).unwrap_or_default())
+    }
+
+    // ---------- services ----------
+
+    pub fn service_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = vec!["nginx".into()];
+        ids.extend(
+            self.php_versions()
+                .iter()
+                .map(|v| format!("php:{}", catalog::series("php", v))),
+        );
+        ids.extend(DATABASES.iter().map(|s| s.to_string()));
+        ids.push("mailpit".into());
+        ids
+    }
+
+    /// PHP series that some site or the default needs.
+    fn php_in_use(&self, s: &Settings) -> Vec<String> {
+        let installed = self.php_versions();
+        let mut used: Vec<String> = sites::list(&self.root, s, &installed)
+            .into_iter()
+            .filter_map(|x| x.php)
+            .chain(sites::default_php(s, &installed))
+            .collect();
+        used.sort();
+        used.dedup();
+        used
+    }
+
+    fn enabled(&self, s: &Settings, id: &str) -> bool {
+        match id.strip_prefix("php:") {
+            Some(series) => s.nginx.enabled && self.php_in_use(s).iter().any(|x| x == series),
+            None => s.server(id).is_some_and(|x| x.enabled),
+        }
+    }
+
+    pub fn status(&self) -> Vec<Status> {
+        self.services.tick();
+        let s = self.settings();
+        self.service_ids()
+            .into_iter()
+            .map(|id| {
+                let version = self.version_with(&s, &id);
+                let (state, message, pid) = self.services.state(&id);
+                let port = match id.strip_prefix("php:") {
+                    Some(series) => config::php_pool_port(series),
+                    None => s.port(&id),
+                };
+                Status {
+                    label: label(&id),
+                    state,
+                    port,
+                    enabled: self.enabled(&s, &id),
+                    installed: version.is_some(),
+                    version: version.unwrap_or_default(),
+                    pid,
+                    message,
+                    id,
+                }
+            })
+            .collect()
+    }
+
+    /// How to run a service, from the files already on disk.
+    fn launch(&self, id: &str) -> Result<Launch> {
+        let s = self.settings();
+        let version = self.need_version(&s, id)?;
+        let root = &self.root;
+        let log = root.logs().join(format!("{}.out.log", id.replace(':', "-")));
+        let port = s.port(id);
+        let mut launch = Launch {
+            processes: Vec::new(),
+            cwd: root.0.clone(),
+            log,
+            kill_with_app: true,
+            detached: false,
+            pid_file: None,
+            stop: None,
+            careful: false,
+        };
+        if let Some(series) = id.strip_prefix("php:") {
+            let dir = root.version_dir("php", &version);
+            let ini = root.generated().join("php").join(series).join("php.ini");
+            let scan = config::custom_files(root, id)[0].parent().map(Path::to_path_buf).unwrap_or_default();
+            let workers = s.php.get(series).map(|p| p.workers).unwrap_or(4).clamp(1, 16);
+            for i in 0..workers {
+                let p = config::php_pool_port(series) + i;
+                let mut cmd = Cmd::new(dir.join("php-cgi.exe"), &["-b", &format!("127.0.0.1:{p}"), "-c"]);
+                cmd.args.push(ini.to_string_lossy().into_owned());
+                cmd.env.push(("PHP_INI_SCAN_DIR".into(), scan.to_string_lossy().into_owned()));
+                cmd.env.push(("PHP_FCGI_MAX_REQUESTS".into(), "1000".into()));
+                launch.processes.push((p, cmd));
+            }
+            launch.cwd = dir;
+            return Ok(launch);
+        }
+        let dir = root.version_dir(id, &version);
+        match id {
+            "nginx" => {
+                let prefix = root.run().join("nginx");
+                let conf = root.generated().join("nginx").join("nginx.conf");
+                let args = ["-p", &slashes(&prefix), "-c", &slashes(&conf)];
+                launch.processes.push((port, Cmd::new(dir.join("nginx.exe"), &args)));
+                let mut stop = Cmd::new(dir.join("nginx.exe"), &args);
+                stop.args.extend(["-s".into(), "quit".into()]);
+                launch.stop = Some(stop);
+                launch.cwd = prefix;
+            }
+            "mysql" | "mariadb" => {
+                let ini = root.generated().join(format!("{id}.ini"));
+                let defaults = format!("--defaults-file={}", slashes(&ini));
+                let (server, admin) = if id == "mysql" {
+                    ("bin/mysqld.exe", "bin/mysqladmin.exe")
+                } else {
+                    ("bin/mariadbd.exe", "bin/mariadb-admin.exe")
+                };
+                launch.processes.push((port, Cmd::new(dir.join(server), &[&defaults, "--console"])));
+                let mut stop = Cmd::new(
+                    dir.join(admin),
+                    &["--no-defaults", "--protocol=tcp", "-h127.0.0.1", "-uroot", &format!("-P{port}"), "shutdown"],
+                );
+                if let Ok(password) = self.password(id) {
+                    if !password.is_empty() {
+                        stop.env.push(("MYSQL_PWD".into(), password));
+                    }
+                }
+                launch.stop = Some(stop);
+                launch.kill_with_app = false;
+                launch.careful = true;
+            }
+            "postgres" => {
+                let data = config::data_dir(root, id, &version);
+                let data_arg = slashes(&data);
+                let log_file = slashes(&root.logs().join("postgres.log"));
+                launch.processes.push((
+                    port,
+                    Cmd::new(dir.join("bin/pg_ctl.exe"), &["start", "-D", &data_arg, "-l", &log_file, "-w"]),
+                ));
+                launch.stop = Some(Cmd::new(
+                    dir.join("bin/pg_ctl.exe"),
+                    &["stop", "-D", &data_arg, "-m", "fast", "-w"],
+                ));
+                launch.log = root.logs().join("postgres.log");
+                launch.pid_file = Some(data.join("postmaster.pid"));
+                launch.detached = true;
+                launch.kill_with_app = false;
+                launch.careful = true;
+            }
+            "mailpit" => {
+                let database = slashes(&root.data().join("mailpit.db"));
+                launch.processes.push((
+                    port,
+                    Cmd::new(
+                        dir.join("mailpit.exe"),
+                        &["--listen", &format!("127.0.0.1:{port}"), "--smtp", "127.0.0.1:1025", "--database", &database],
+                    ),
+                ));
+            }
+            _ => bail!("unknown service {id}"),
+        }
+        Ok(launch)
+    }
+
+    /// Write config files and create the data folder on first run.
+    fn prepare(&self, id: &str) -> Result<()> {
+        let s = self.settings();
+        let version = self.need_version(&s, id)?;
+        let root = &self.root;
+        config::ensure_custom(root, id)?;
+        match id {
+            "nginx" => {
+                for dir in ["logs", "temp"] {
+                    fs::create_dir_all(root.run().join("nginx").join(dir))?;
+                }
+                self.write_nginx(&s, &root.generated().join("nginx"))?;
+            }
+            "mysql" | "mariadb" => {
+                let ini = root.generated().join(format!("{id}.ini"));
+                if !(s.server(id).is_some_and(|x| x.takeover) && ini.exists()) {
+                    write_atomic(&ini, config::mysql_ini(root, &s, id, &version))?;
+                }
+                self.init_mysql(id, &version, &ini)?;
+            }
+            "postgres" => {
+                let conf = root.generated().join("postgres.conf");
+                write_atomic(&conf, config::postgres_conf(root, &s))?;
+                self.init_postgres(&version, &conf)?;
+            }
+            "mailpit" => {}
+            _ => {
+                let series = id.strip_prefix("php:").context("unknown service")?;
+                let ini = root.generated().join("php").join(series).join("php.ini");
+                write_atomic(&ini, config::php_ini(root, &s, series, &version))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn init_mysql(&self, id: &str, version: &str, ini: &Path) -> Result<()> {
+        let data = config::data_dir(&self.root, id, version);
+        guard_downgrade(&data, version)?;
+        if fs::read_dir(&data).is_ok_and(|mut d| d.next().is_some()) {
+            return Ok(());
+        }
+        fs::create_dir_all(data.parent().context("data folder")?)?;
+        let dir = self.root.version_dir(id, version);
+        let result = if id == "mysql" {
+            run(command(dir.join("bin/mysqld.exe"))
+                .arg(format!("--defaults-file={}", slashes(ini)))
+                .args(["--initialize-insecure", "--console"]))
+        } else {
+            run(command(dir.join("bin/mariadb-install-db.exe")).arg(format!("--datadir={}", slashes(&data))))
+        };
+        if let Err(e) = result {
+            // The folder was empty before, so removing the half-made one is safe.
+            let _ = fs::remove_dir_all(&data);
+            return Err(e.context("could not create the database folder"));
+        }
+        write_atomic(&data.join("devstack-version"), version)
+    }
+
+    fn init_postgres(&self, version: &str, conf: &Path) -> Result<()> {
+        let data = config::data_dir(&self.root, "postgres", version);
+        guard_downgrade(&data, version)?;
+        if !data.join("PG_VERSION").exists() {
+            if fs::read_dir(&data).is_ok_and(|mut d| d.next().is_some()) {
+                bail!("{} is not empty and not a PostgreSQL data folder", data.display());
+            }
+            let initdb = self.root.version_dir("postgres", version).join("bin/initdb.exe");
+            let mut cmd = command(initdb);
+            cmd.arg("-D").arg(&data).args(["-U", "postgres", "-A", "trust", "-E", "UTF8"]);
+            if catalog::version_key(version).first() >= Some(&17) {
+                cmd.args(["--locale-provider=builtin", "--builtin-locale=C.UTF-8", "--locale=C"]);
+            }
+            if let Err(e) = run(&mut cmd) {
+                let _ = fs::remove_dir_all(&data);
+                return Err(e.context("could not create the database folder"));
+            }
+            write_atomic(&data.join("devstack-version"), version)?;
+        }
+        // Rewritten each time so a moved folder keeps working.
+        let main = data.join("postgresql.conf");
+        let mut lines: Vec<String> = fs::read_to_string(&main)?
+            .lines()
+            .filter(|l| !l.ends_with(PG_MARK))
+            .map(str::to_string)
+            .collect();
+        lines.push(format!("include = '{}' {PG_MARK}", slashes(conf).replace('\'', "''")));
+        write_atomic(&main, lines.join("\n") + "\n")
+    }
+
+    pub fn start(&self, id: &str) -> Result<()> {
+        if self.services.state(id).0 == State::Running {
+            return Ok(());
+        }
+        let prepared = self.prepare(id).and_then(|_| self.launch(id));
+        match prepared {
+            Ok(launch) => self.services.start(id, launch),
+            Err(e) => {
+                self.services.set_failed(id, &format!("{e:#}"));
+                Err(e)
+            }
+        }
+    }
+
+    pub fn stop(&self, id: &str, force: bool) -> Result<()> {
+        self.services.stop(id, force)
+    }
+
+    pub fn restart(&self, id: &str) -> Result<()> {
+        self.stop(id, false)?;
+        self.start(id)
+    }
+
+    /// Start everything that is enabled and installed; returns what failed.
+    pub fn start_all(&self) -> Vec<String> {
+        let mut errors = Vec::new();
+        let s = self.settings();
+        let mut ids = self.service_ids();
+        // PHP before Nginx, so the first request finds its workers.
+        ids.sort_by_key(|id| id == "nginx");
+        for id in ids {
+            if self.enabled(&s, &id) && self.version_with(&s, &id).is_some() {
+                if let Err(e) = self.start(&id) {
+                    errors.push(format!("{}: {e:#}", label(&id)));
+                }
+            }
+        }
+        errors
+    }
+
+    pub fn stop_all(&self) -> Vec<String> {
+        let mut errors = Vec::new();
+        for id in self.service_ids() {
+            if let Err(e) = self.stop(&id, false) {
+                errors.push(format!("{}: {e:#}", label(&id)));
+            }
+        }
+        errors
+    }
+
+    // ---------- safe configuration changes ----------
+
+    fn write_nginx(&self, s: &Settings, out: &Path) -> Result<PathBuf> {
+        let version = self.need_version(s, "nginx")?;
+        let main = out.join("nginx.conf");
+        if s.nginx.takeover && out == self.root.generated().join("nginx") && main.exists() {
+            return Ok(main);
+        }
+        let installed = self.php_versions();
+        let sites = sites::list(&self.root, s, &installed);
+        let php: Vec<(String, u16)> = installed
+            .iter()
+            .map(|v| catalog::series("php", v))
+            .map(|series| {
+                let workers = s.php.get(&series).map(|p| p.workers).unwrap_or(4).clamp(1, 16);
+                (series, workers)
+            })
+            .collect();
+        let default_php = sites::default_php(s, &installed);
+        config::write_nginx(
+            &self.root,
+            s,
+            &NginxInput {
+                version: &version,
+                sites: &sites,
+                php: &php,
+                default_php: default_php.as_deref(),
+            },
+            out,
+        )
+    }
+
+    /// Ask the server's own program whether the configuration is acceptable.
+    fn validate(&self, id: &str, s: &Settings) -> Result<()> {
+        let Some(version) = self.version_with(s, id) else {
+            return Ok(()); // nothing installed to ask yet
+        };
+        let root = &self.root;
+        let scratch = root.run().join("validate").join(id.replace(':', "-"));
+        let _ = fs::remove_dir_all(&scratch);
+        fs::create_dir_all(&scratch)?;
+        config::ensure_custom(root, id)?;
+        let result: Result<()> = (|| {
+            if let Some(series) = id.strip_prefix("php:") {
+                let ini = scratch.join("php.ini");
+                write_atomic(&ini, config::php_ini(root, s, series, &version))?;
+                let custom = config::custom_files(root, id)[0].parent().context("custom folder")?.to_path_buf();
+                let out = command(root.version_dir("php", &version).join("php.exe"))
+                    .arg("-c")
+                    .arg(&ini)
+                    .args(["-d", "display_startup_errors=1", "-d", "display_errors=1", "-d", "log_errors=0", "-v"])
+                    .env("PHP_INI_SCAN_DIR", custom)
+                    .output()?;
+                let said = text(&out);
+                if !out.status.success() || said.contains("Warning:") || said.contains("Fatal error") || said.contains("Parse error") {
+                    bail!("{}", tail(&said, 12));
+                }
+                return Ok(());
+            }
+            match id {
+                "nginx" => {
+                    let prefix = root.run().join("nginx");
+                    for dir in ["logs", "temp"] {
+                        fs::create_dir_all(prefix.join(dir))?;
+                    }
+                    let conf = self.write_nginx(s, &scratch)?;
+                    run(command(root.version_dir("nginx", &version).join("nginx.exe"))
+                        .args(["-t", "-p", &slashes(&prefix), "-c", &slashes(&conf)])
+                        .current_dir(&prefix))?;
+                }
+                "mysql" | "mariadb" => {
+                    let ini = scratch.join("my.ini");
+                    write_atomic(&ini, config::mysql_ini(root, s, id, &version))?;
+                    let dir = root.version_dir(id, &version);
+                    let defaults = format!("--defaults-file={}", slashes(&ini));
+                    if id == "mysql" {
+                        run(command(dir.join("bin/mysqld.exe")).args([&defaults, "--validate-config", "--console"]))?;
+                    } else {
+                        run(command(dir.join("bin/mariadbd.exe")).args([&defaults, "--console", "--help", "--verbose"]))?;
+                    }
+                }
+                "postgres" => {
+                    let data = config::data_dir(root, id, &version);
+                    if data.join("PG_VERSION").exists() {
+                        let conf = scratch.join("postgres.conf");
+                        write_atomic(&conf, config::postgres_conf(root, s))?;
+                        run(command(root.version_dir(id, &version).join("bin/postgres.exe"))
+                            .arg("-D")
+                            .arg(&data)
+                            .arg("-c")
+                            .arg(format!("config_file={}", slashes(&conf)))
+                            .args(["-C", "port"]))?;
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&scratch);
+        result.context("the new configuration was rejected, so nothing changed")
+    }
+
+    /// Validate, save and apply a settings change; roll back if the service does not come back.
+    pub fn apply(&self, id: &str, change: impl FnOnce(&mut Settings)) -> Result<()> {
+        let _guard = self.changes.lock().unwrap_or_else(|e| e.into_inner());
+        let old = self.settings();
+        let mut new = old.clone();
+        change(&mut new);
+        if let Some(server) = new.server(id) {
+            for (k, v) in &server.values {
+                config::check_value(id, k, v)?;
+            }
+        }
+        if let Some(php) = id.strip_prefix("php:").and_then(|s| new.php.get(s)) {
+            for (k, v) in &php.values {
+                config::check_value("php", k, v)?;
+            }
+        }
+        self.validate(id, &new)?;
+        self.commit(&new)?;
+        let running = self.services.state(id).0 == State::Running;
+        if let Err(e) = self.activate(id, running) {
+            self.commit(&old)?;
+            let _ = self.activate(id, running);
+            return Err(e.context("the service did not come back, so the previous settings were restored"));
+        }
+        Ok(())
+    }
+
+    fn commit(&self, s: &Settings) -> Result<()> {
+        s.save(&self.root)?;
+        *self.lock() = s.clone();
+        Ok(())
+    }
+
+    /// Rewrite files and, if it was running, restart the service on them.
+    fn activate(&self, id: &str, was_running: bool) -> Result<()> {
+        if self.version(id).is_none() {
+            return Ok(());
+        }
+        if was_running || self.services.state(id).0 == State::Failed && was_running {
+            self.stop(id, false)?;
+            self.start(id)
+        } else {
+            // Databases are only initialised when first started.
+            if DATABASES.contains(&id) {
+                return Ok(());
+            }
+            self.prepare(id)
+        }
+    }
+
+    /// Save the user's own file, restoring the old text if the server rejects it.
+    pub fn write_custom(&self, id: &str, content: &str) -> Result<()> {
+        let _guard = self.changes.lock().unwrap_or_else(|e| e.into_inner());
+        config::ensure_custom(&self.root, id)?;
+        let file = config::custom_files(&self.root, id)
+            .into_iter()
+            .next()
+            .context("this service has no custom file")?;
+        let old = fs::read_to_string(&file)?;
+        write_atomic(&file, content)?;
+        let running = self.services.state(id).0 == State::Running;
+        let result = self.validate(id, &self.settings()).and_then(|_| self.activate(id, running));
+        if let Err(e) = result {
+            write_atomic(&file, &old)?;
+            let _ = self.activate(id, running);
+            return Err(e);
+        }
+        write_atomic(&self.root.backups().join(format!("custom-{}-{}.bak", id.replace(':', "-"), stamp())), old)
+    }
+
+    pub fn read_custom(&self, id: &str) -> Result<String> {
+        config::ensure_custom(&self.root, id)?;
+        let file = config::custom_files(&self.root, id)
+            .into_iter()
+            .next()
+            .context("this service has no custom file")?;
+        Ok(fs::read_to_string(file)?)
+    }
+
+    /// The file Devstack writes, shown read-only.
+    pub fn read_generated(&self, id: &str) -> Result<String> {
+        let s = self.settings();
+        let version = self.need_version(&s, id)?;
+        Ok(match id {
+            "mysql" | "mariadb" => config::mysql_ini(&self.root, &s, id, &version),
+            "postgres" => config::postgres_conf(&self.root, &s),
+            "nginx" => {
+                let main = self.root.generated().join("nginx/nginx.conf");
+                if !main.exists() {
+                    self.prepare("nginx")?;
+                }
+                fs::read_to_string(main)?
+            }
+            _ => match id.strip_prefix("php:") {
+                Some(series) => config::php_ini(&self.root, &s, series, &version),
+                None => bail!("no configuration file"),
+            },
+        })
+    }
+
+    // ---------- sites ----------
+
+    pub fn sites(&self) -> Vec<SiteInfo> {
+        sites::list(&self.root, &self.settings(), &self.php_versions())
+    }
+
+    /// Re-read the site folders and reload Nginx on the result.
+    pub fn refresh_sites(&self) -> Result<()> {
+        if self.version("nginx").is_none() {
+            return Ok(());
+        }
+        let _guard = self.changes.lock().unwrap_or_else(|e| e.into_inner());
+        self.validate("nginx", &self.settings())?;
+        let running = self.services.state("nginx").0 == State::Running;
+        for series in self.php_in_use(&self.settings()) {
+            if running {
+                self.start(&format!("php:{series}"))?;
+            }
+        }
+        self.activate("nginx", running)
+    }
+
+    pub fn save_site(&self, name: &str, site: Site) -> Result<()> {
+        if !sites::valid_name(name) {
+            bail!("use lower-case letters, digits and dashes for the site name");
+        }
+        if !site.path.is_empty() && !Path::new(&site.path).is_dir() {
+            bail!("the folder does not exist: {}", site.path);
+        }
+        if site.root.contains("..") {
+            bail!("the web root must be inside the site folder");
+        }
+        let name = name.to_string();
+        let owned = self.root.custom().join("sites").join(format!("{name}.conf"));
+        let generated = self.root.generated().join("nginx/sites").join(format!("{name}.conf"));
+        if site.takeover && !owned.exists() && generated.exists() {
+            write_atomic(&owned, fs::read(&generated)?)?;
+        }
+        let key = name.clone();
+        self.apply("nginx", move |s| {
+            s.sites.insert(key, site);
+        })?;
+        self.refresh_sites()
+    }
+
+    /// Forget a site's settings. The folder and its files are left alone.
+    pub fn remove_site(&self, name: &str) -> Result<()> {
+        let key = name.to_string();
+        self.apply("nginx", move |s| {
+            s.sites.remove(&key);
+        })?;
+        self.refresh_sites()
+    }
+
+    pub fn host_names(&self) -> Vec<String> {
+        self.sites().iter().map(|s| format!("{}.test", s.name)).collect()
+    }
+
+    pub fn hosts_pending(&self) -> bool {
+        hosts::out_of_date(&hosts::system_path(), &self.host_names())
+    }
+
+    /// Runs the helper as administrator; Windows asks the user first.
+    pub fn sync_hosts(&self, helper: &Path) -> Result<()> {
+        if !helper.exists() {
+            bail!("hosts-helper.exe is missing next to the app");
+        }
+        let names = self.host_names();
+        for n in &names {
+            hosts::check_host(n)?;
+        }
+        let quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
+        let list = if names.is_empty() { "--clear".to_string() } else { names.join(" ") };
+        let script = format!(
+            "$p = Start-Process -FilePath {} -ArgumentList {} -Verb RunAs -Wait -PassThru -WindowStyle Hidden; exit $p.ExitCode",
+            quote(&helper.to_string_lossy()),
+            quote(&list)
+        );
+        run(command("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]))
+            .context("the hosts file was not changed")?;
+        Ok(())
+    }
+
+    pub fn trust_ca(&self) -> Result<()> {
+        certs::trust(&self.root)
+    }
+
+    // ---------- PostgreSQL authentication ----------
+
+    /// Switch between password-less (trust) and password login for local connections.
+    pub fn set_postgres_auth(&self, require_password: bool) -> Result<()> {
+        let version = self.version("postgres").context("PostgreSQL is not installed")?;
+        let data = config::data_dir(&self.root, "postgres", &version);
+        let hba = data.join("pg_hba.conf");
+        let method = if require_password { "scram-sha-256" } else { "trust" };
+        let content: Vec<String> = fs::read_to_string(&hba)?
+            .lines()
+            .map(|line| {
+                let t = line.trim_start();
+                if t.starts_with('#') || t.is_empty() {
+                    return line.to_string();
+                }
+                let mut parts: Vec<&str> = line.split_whitespace().collect();
+                if matches!(parts.last(), Some(&"trust" | &"scram-sha-256" | &"md5")) {
+                    parts.pop();
+                    parts.push(method);
+                    return parts.join("  ");
+                }
+                line.to_string()
+            })
+            .collect();
+        write_atomic(&hba, content.join("\n") + "\n")?;
+        run(command(self.tool("postgres", "bin/pg_ctl.exe")?).args(["reload", "-D"]).arg(&data))?;
+        Ok(())
+    }
+
+    pub fn log_files(&self) -> Vec<String> {
+        let mut files: Vec<String> = fs::read_dir(self.root.logs())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        files.sort();
+        files
+    }
+
+    pub fn read_log(&self, name: &str) -> Result<String> {
+        if !self.log_files().iter().any(|f| f == name) {
+            bail!("no such log");
+        }
+        Ok(crate::util::tail_file(&self.root.logs().join(name), 200_000))
+    }
+}
+
+/// A data folder written by a newer patch release must not be opened by an older one.
+fn guard_downgrade(data: &Path, version: &str) -> Result<()> {
+    let marker = data.join("devstack-version");
+    let Ok(last) = fs::read_to_string(&marker) else {
+        return Ok(());
+    };
+    if catalog::version_key(version) < catalog::version_key(last.trim()) {
+        bail!(
+            "this data was last used by version {}; {version} is older and could damage it",
+            last.trim()
+        );
+    }
+    if last.trim() != version {
+        write_atomic(&marker, version)?;
+    }
+    Ok(())
+}

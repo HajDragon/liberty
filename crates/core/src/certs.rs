@@ -1,0 +1,122 @@
+//! Local certificate authority limited to .test and localhost.
+
+use crate::util::{command, protect, run, unprotect, write_atomic, Root};
+use anyhow::{Context, Result};
+use rcgen::{
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, GeneralSubtree, IsCa,
+    Issuer, KeyPair, KeyUsagePurpose, NameConstraints,
+};
+use std::{fs, path::PathBuf};
+
+pub const CA_NAME: &str = "Devstack Local CA";
+
+fn ca_params() -> CertificateParams {
+    let mut p = CertificateParams::default();
+    let mut dn = DistinguishedName::new();
+    dn.push(DnType::CommonName, CA_NAME);
+    p.distinguished_name = dn;
+    p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+    p.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+    // Even a stolen key cannot impersonate a real website.
+    p.name_constraints = Some(NameConstraints {
+        permitted_subtrees: vec![
+            GeneralSubtree::DnsName("test".into()),
+            GeneralSubtree::DnsName("localhost".into()),
+        ],
+        excluded_subtrees: vec![],
+    });
+    let now = time::OffsetDateTime::now_utc();
+    p.not_before = now - time::Duration::days(1);
+    p.not_after = now + time::Duration::days(3650);
+    p
+}
+
+pub fn ca_cert_path(root: &Root) -> PathBuf {
+    root.certs().join("devstack-ca.crt")
+}
+
+/// Load the authority key, creating a new authority if this account cannot read it.
+fn ca_key(root: &Root) -> Result<KeyPair> {
+    let key_file = root.certs().join("devstack-ca.key.dpapi");
+    if let Ok(stored) = fs::read_to_string(&key_file) {
+        if let Ok(pem) = unprotect(stored.trim()) {
+            if ca_cert_path(root).exists() {
+                return Ok(KeyPair::from_pem(&pem)?);
+            }
+        }
+    }
+    let key = KeyPair::generate()?;
+    let cert = ca_params().self_signed(&key)?;
+    // Old site certificates were signed by the previous authority.
+    for entry in fs::read_dir(root.certs()).into_iter().flatten().flatten() {
+        let _ = fs::remove_file(entry.path());
+    }
+    write_atomic(&ca_cert_path(root), cert.pem())?;
+    write_atomic(&key_file, protect(&key.serialize_pem())?)?;
+    Ok(key)
+}
+
+pub fn site_cert(root: &Root, name: &str) -> Result<(PathBuf, PathBuf)> {
+    fs::create_dir_all(root.certs())?;
+    let ca = ca_key(root)?;
+    let crt = root.certs().join(format!("{name}.test.crt"));
+    let key = root.certs().join(format!("{name}.test.key"));
+    if crt.exists() && key.exists() {
+        return Ok((crt, key));
+    }
+    let host = format!("{name}.test");
+    let mut p = CertificateParams::new(vec![host.clone(), format!("*.{host}")])?;
+    let mut dn = DistinguishedName::new();
+    dn.push(DnType::CommonName, host);
+    p.distinguished_name = dn;
+    p.use_authority_key_identifier_extension = true;
+    p.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+    p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+    let now = time::OffsetDateTime::now_utc();
+    p.not_before = now - time::Duration::days(1);
+    p.not_after = now + time::Duration::days(820);
+    let leaf = KeyPair::generate()?;
+    let issuer = Issuer::new(ca_params(), ca);
+    let cert = p.signed_by(&leaf, &issuer)?;
+    write_atomic(&key, leaf.serialize_pem())?;
+    write_atomic(&crt, cert.pem())?;
+    Ok((crt, key))
+}
+
+pub fn is_trusted() -> bool {
+    command("certutil")
+        .args(["-user", "-verifystore", "Root", CA_NAME])
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+/// Windows shows its own confirmation dialog before adding the authority.
+pub fn trust(root: &Root) -> Result<()> {
+    fs::create_dir_all(root.certs())?;
+    ca_key(root)?;
+    run(command("certutil").args(["-user", "-addstore", "Root"]).arg(ca_cert_path(root)))
+        .context("the certificate was not added")?;
+    Ok(())
+}
+
+pub fn untrust() -> Result<()> {
+    run(command("certutil").args(["-user", "-delstore", "Root", CA_NAME]))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn creates_authority_once_and_site_certificates() {
+        let root = Root(std::env::temp_dir().join(format!("devstack-certs-{}", std::process::id())));
+        let (crt, key) = site_cert(&root, "shop").unwrap();
+        let ca = fs::read_to_string(ca_cert_path(&root)).unwrap();
+        assert!(fs::read_to_string(&crt).unwrap().contains("BEGIN CERTIFICATE"));
+        assert!(fs::read_to_string(&key).unwrap().contains("PRIVATE KEY"));
+        site_cert(&root, "blog").unwrap();
+        assert_eq!(ca, fs::read_to_string(ca_cert_path(&root)).unwrap());
+        let _ = fs::remove_dir_all(&root.0);
+    }
+}

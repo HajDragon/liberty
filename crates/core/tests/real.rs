@@ -1,0 +1,153 @@
+//! Tests against real server programs. Run with:
+//! DEVSTACK_TEST_ROOT=<folder> cargo test -p devstack-core --test real -- --ignored --test-threads=1
+//! Downloads are cached in <folder>/downloads. Nothing outside <folder> is touched.
+
+use devstack_core::{catalog, config, settings::Site, util, Stack};
+use std::{fs, path::PathBuf};
+
+fn root() -> PathBuf {
+    PathBuf::from(std::env::var("DEVSTACK_TEST_ROOT").expect("set DEVSTACK_TEST_ROOT"))
+}
+
+fn open() -> Stack {
+    let stack = Stack::open(root()).unwrap();
+    // Unusual ports so the tests never collide with a real installation.
+    stack
+        .update(|s| {
+            s.nginx.port = 18080;
+            s.https_port = 18443;
+            s.mysql.port = 13306;
+            s.mariadb.port = 13306;
+            s.postgres.port = 15432;
+            s.mailpit.port = 18025;
+        })
+        .unwrap();
+    stack
+}
+
+fn install(stack: &Stack, service: &str, version: &str) {
+    let package = catalog::packages()
+        .into_iter()
+        .find(|p| p.service == service && p.version == version)
+        .unwrap_or_else(|| panic!("{service} {version} not in catalog"));
+    catalog::install(&stack.root, &package, &|_, _| {}).unwrap();
+}
+
+fn curl(args: &[&str]) -> String {
+    util::text(&util::command("curl").args(["-sS", "--max-time", "20"]).args(args).output().unwrap())
+}
+
+#[test]
+#[ignore]
+fn web_stack_serves_a_site_over_https() {
+    let stack = open();
+    install(&stack, "nginx", "1.30.8");
+    install(&stack, "php", "8.5.13");
+    install(&stack, "php", "8.4.28");
+    let site = stack.root.www().join("shop/public");
+    fs::create_dir_all(&site).unwrap();
+    fs::write(site.join("index.php"), "<?php echo 'shop on ', PHP_MAJOR_VERSION, '.', PHP_MINOR_VERSION, ' https=', $_SERVER['HTTPS'] ?? 'no';").unwrap();
+    fs::write(stack.root.www().join("shop/.env"), "SECRET=1").unwrap();
+    stack.save_site("shop", Site::default()).unwrap();
+    stack.php_set_default("8.5").unwrap();
+
+    let errors = stack.start_all();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        assert!(errors.iter().all(|e| e.starts_with("MySQL")), "{errors:?}");
+        stack.start("php:8.5").unwrap();
+        stack.start("nginx").unwrap();
+        let ca = devstack_core::certs::ca_cert_path(&stack.root).display().to_string();
+        let https = |path: &str| {
+            curl(&[
+                "--ssl-revoke-best-effort",
+                "--cacert",
+                &ca,
+                "--resolve",
+                "shop.test:18443:127.0.0.1",
+                &format!("https://shop.test:18443{path}"),
+            ])
+        };
+        assert_eq!(https("/"), "shop on 8.5 https=on");
+        assert_eq!(https("/some/pretty/url"), "shop on 8.5 https=on");
+
+        // A per-site PHP version takes effect, with both pools running.
+        stack.save_site("shop", Site { php: "8.4".into(), ..Site::default() }).unwrap();
+        assert_eq!(https("/"), "shop on 8.4 https=on");
+
+        // A bad directive is rejected and the site keeps working.
+        let bad = stack.save_site("shop", Site { php: "8.4".into(), extra: "not_a_directive on;".into(), ..Site::default() });
+        assert!(bad.is_err());
+        assert!(stack.write_custom("nginx", "also_wrong;\n").is_err());
+        assert!(!stack.read_custom("nginx").unwrap().contains("also_wrong"));
+        assert_eq!(https("/"), "shop on 8.4 https=on");
+
+        // A menu change applies to the running server.
+        stack.apply("nginx", |s| {
+            s.nginx.values.insert("client_max_body_size".into(), "7M".into());
+        })
+        .unwrap();
+        assert!(stack.read_generated("nginx").unwrap().contains("client_max_body_size 7M;"));
+
+        // Extensions: list, switch, and PHP settings validation.
+        let ext = stack.extensions("8.5").unwrap();
+        assert!(ext.iter().any(|e| e.name == "curl" && e.enabled && !e.builtin));
+        assert!(ext.iter().any(|e| e.name == "json" && e.builtin));
+        stack.set_extension("8.5", "sodium", true).unwrap();
+        assert!(stack.read_generated("php:8.5").unwrap().contains("extension=sodium"));
+        assert!(stack.php_directives("8.5").unwrap().contains_key("memory_limit"));
+        assert!(stack.write_custom("php:8.5", "extension=does_not_exist\n").is_err());
+    }));
+    let stop = stack.stop_all();
+    assert!(stop.is_empty(), "{stop:?}");
+    for port in [18080, 18443, config::php_pool_port("8.5"), config::php_pool_port("8.4")] {
+        assert!(!util::port_open(port), "port {port} still open");
+    }
+    result.unwrap();
+}
+
+fn database_cycle(id: &str, version: &str, client: &str, query: &[&str]) {
+    let stack = open();
+    install(&stack, id, version);
+    stack.update(|s| s.server_mut(id).unwrap().enabled = true).unwrap();
+    stack.start(id).unwrap();
+    let port = stack.settings().port(id);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let exe = stack.tool(id, client).unwrap();
+        let sql = |statement: &str| {
+            let port = port.to_string();
+            let mut args: Vec<String> = query.iter().map(|a| a.replace("{port}", &port)).collect();
+            args.push(statement.into());
+            util::run(util::command(&exe).args(&args)).unwrap()
+        };
+        sql("DROP TABLE IF EXISTS keep_me");
+        sql("CREATE TABLE keep_me (v int)");
+        sql("INSERT INTO keep_me VALUES (4242)");
+
+        // A rejected setting changes nothing and leaves the server running.
+        let bad = stack.apply(id, |s| {
+            s.server_mut(id).unwrap().values.insert("max_connections".into(), "lots".into());
+        });
+        assert!(bad.is_err(), "{id} accepted a bad value");
+        assert!(sql("SELECT v FROM keep_me").contains("4242"));
+
+        // A good one restarts it and the data survives.
+        stack.apply(id, |s| {
+            s.server_mut(id).unwrap().values.insert("max_connections".into(), "77".into());
+        })
+        .unwrap();
+        assert!(sql("SELECT v FROM keep_me").contains("4242"));
+
+        // A new app session takes over the running database.
+        let second = Stack::open(root()).unwrap();
+        assert_eq!(second.services.state(id).0, devstack_core::services::State::Running);
+    }));
+    stack.stop(id, false).unwrap();
+    assert!(!util::port_open(port), "{id} still listening");
+    result.unwrap();
+}
+
+#[test]
+#[ignore]
+fn mysql_keeps_data() {
+    database_cycle("mysql", "8.4.13", "bin/mysql.exe", &["--no-defaults", "-h127.0.0.1", "-P{port}", "-uroot", "-N", "-e", "CREATE DATABASE IF NOT EXISTS t", "-e"]);
+}
