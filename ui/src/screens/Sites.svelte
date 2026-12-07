@@ -167,7 +167,7 @@
   <Modal title="New project" onclose={() => (project = null)}>
     <form class="col" onsubmit={create}>
       <label class="col">Name
-        <input bind:value={project.name} placeholder="my-app" pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" title="Lower-case letters, digits and dashes" required />
+        <input bind:value={project.name} placeholder="my-app" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" title="Lower-case letters, digits and dashes" required />
       </label>
       <label class="col">Type
         <select bind:value={project.kind}>{#each kinds as k}<option value={k}>{k}</option>{/each}</select>

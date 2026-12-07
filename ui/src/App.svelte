@@ -2,10 +2,11 @@
   import { onMount } from 'svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { native, onProgress } from './lib/api';
-  import { app, dismiss, go, refresh } from './lib/state.svelte';
+  import { app, go, refresh } from './lib/state.svelte';
   import { downloads } from './lib/downloads.svelte';
   import Modal from './lib/Modal.svelte';
   import Palette from './lib/Palette.svelte';
+  import Toasts from './lib/Toasts.svelte';
   import Dashboard from './screens/Dashboard.svelte';
   import Sites from './screens/Sites.svelte';
   import Php from './screens/Php.svelte';
@@ -102,11 +103,7 @@
   </main>
 </div>
 
-<div class="toasts" role="status" aria-live="polite">
-  {#each app.toasts as t (t.id)}
-    <button class="toast glass" class:bad={t.bad} onclick={() => dismiss(t.id)}>{t.text}</button>
-  {/each}
-</div>
+<Toasts />
 
 {#if palette}<Palette {pages} onclose={() => (palette = false)} />{/if}
 
@@ -150,9 +147,6 @@
   .status i.live { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
   main { min-height: 0; overflow: auto; padding: 8px 6px 8px 2px; }
 
-  .toasts { position: fixed; right: 18px; top: 18px; z-index: 50; display: flex; flex-direction: column; gap: 8px; width: min(420px, 80vw); }
-  .toast { display: block; text-align: left; white-space: pre-wrap; border-radius: 14px; padding: 11px 15px; background: var(--glass-strong); max-height: 40vh; overflow: auto; }
-  .toast.bad { border-color: var(--danger); }
 
   @media (max-width: 1050px) {
     .shell { grid-template-columns: 62px minmax(0, 1fr); }

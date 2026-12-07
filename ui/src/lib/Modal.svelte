@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import Toasts from './Toasts.svelte';
 
   let { title, onclose, wide = false, children }: { title: string; onclose: () => void; wide?: boolean; children: Snippet } = $props();
 
@@ -16,6 +17,7 @@
     <button class="ghost tiny" onclick={onclose} aria-label="Close">✕</button>
   </header>
   <div class="body">{@render children()}</div>
+  <Toasts />
 </dialog>
 
 <style>
