@@ -1,6 +1,6 @@
 # Background photos
 
-Free to use under the [Pexels License](https://www.pexels.com/license/); cropped to 16:9 and compressed to WebP. Taken from the Siftium Launcher.
+Free to use under the [Pexels License](https://www.pexels.com/license/); cropped to 16:9 and compressed to WebP.
 
 | Photo | Photographer | Source |
 |---|---|---|
