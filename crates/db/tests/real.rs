@@ -160,7 +160,7 @@ fn exercise(stack: &Stack, engine: &str, port: u16) {
     let grids = db.query("SELECT 1 AS a; SELECT 2 AS b", 10).unwrap();
     assert_eq!(grids.len(), 2, "{engine}");
     assert!(db.query("SELECT * FROM nowhere", 10).is_err());
-    assert_eq!(db.query("SELECT name FROM people", 1).unwrap()[0].truncated, true);
+    assert!(db.query("SELECT name FROM people", 1).unwrap()[0].truncated);
 
     let csv = stack.root.backups().join(format!("{engine}-test.csv"));
     assert_eq!(db.export_csv("SELECT name, note FROM people", &csv).unwrap(), 2);

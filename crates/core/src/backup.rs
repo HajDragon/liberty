@@ -102,7 +102,7 @@ impl Stack {
                 })
             })
             .collect();
-        list.sort_by(|a, b| b.0.cmp(&a.0));
+        list.sort_by_key(|entry| std::cmp::Reverse(entry.0));
         list.into_iter().map(|(_, b)| b).collect()
     }
 
@@ -139,6 +139,14 @@ fn mysql_collations(dump: &str) -> String {
         .collect()
 }
 
+/// A name starting with a dash would be read as an option by the client tools.
+fn check_database(database: &str) -> Result<()> {
+    if database.is_empty() || database.starts_with('-') || database.chars().any(char::is_control) {
+        bail!("choose a database");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -147,12 +155,4 @@ mod tests {
         let out = super::mysql_collations(dump);
         assert_eq!(out, ") COLLATE=utf8mb4_0900_ai_ci;\nINSERT INTO `t` VALUES\n('uca1400_ai_ci');\n");
     }
-}
-
-/// A name starting with a dash would be read as an option by the client tools.
-fn check_database(database: &str) -> Result<()> {
-    if database.is_empty() || database.starts_with('-') || database.chars().any(char::is_control) {
-        bail!("choose a database");
-    }
-    Ok(())
 }

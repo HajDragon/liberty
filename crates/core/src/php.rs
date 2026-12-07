@@ -323,6 +323,16 @@ impl Stack {
     }
 }
 
+fn is_x64_dll(path: &Path) -> Result<bool> {
+    let mut data = Vec::new();
+    fs::File::open(path)?.take(4096).read_to_end(&mut data)?;
+    if data.len() < 0x40 || &data[..2] != b"MZ" {
+        return Ok(false);
+    }
+    let pe = u32::from_le_bytes([data[0x3c], data[0x3d], data[0x3e], data[0x3f]]) as usize;
+    Ok(data.get(pe..pe + 4) == Some(b"PE\0\0") && data.get(pe + 4..pe + 6) == Some(&0x8664u16.to_le_bytes()[..]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,14 +353,4 @@ mod tests {
         assert_eq!(first_php(r"C:\nowhere;"), None);
         fs::remove_dir_all(&dir).unwrap();
     }
-}
-
-fn is_x64_dll(path: &Path) -> Result<bool> {
-    let mut data = Vec::new();
-    fs::File::open(path)?.take(4096).read_to_end(&mut data)?;
-    if data.len() < 0x40 || &data[..2] != b"MZ" {
-        return Ok(false);
-    }
-    let pe = u32::from_le_bytes([data[0x3c], data[0x3d], data[0x3e], data[0x3f]]) as usize;
-    Ok(data.get(pe..pe + 4) == Some(b"PE\0\0") && data.get(pe + 4..pe + 6) == Some(&0x8664u16.to_le_bytes()[..]))
 }

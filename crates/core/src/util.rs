@@ -248,6 +248,12 @@ pub fn stamp() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// PHP and the database servers need Microsoft's Visual C++ runtime.
+pub fn vc_runtime() -> bool {
+    let system = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into())).join("System32");
+    ["vcruntime140.dll", "vcruntime140_1.dll"].iter().all(|dll| system.join(dll).is_file())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,10 +265,4 @@ mod tests {
         assert_eq!(unprotect(&stored).unwrap(), "p@ss word");
         assert!(unprotect("bm90IGEgYmxvYg==").is_err());
     }
-}
-
-/// PHP and the database servers need Microsoft's Visual C++ runtime.
-pub fn vc_runtime() -> bool {
-    let system = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into())).join("System32");
-    ["vcruntime140.dll", "vcruntime140_1.dll"].iter().all(|dll| system.join(dll).is_file())
 }
