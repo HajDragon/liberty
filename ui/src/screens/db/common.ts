@@ -10,7 +10,7 @@ export type Meta = { columns: Column[]; indexes: Index[]; foreign_keys: ForeignK
 export type Grid = { columns: string[]; rows: (string | null)[][]; affected: number; truncated: boolean; ms: number };
 
 export function quoted(engine: string, table: TableRef): string {
-  const q = engine === 'postgres' ? '"' : '`';
+  const q = engine === 'mysql' || engine === 'mariadb' ? '`' : '"';
   const one = (s: string) => q + s.split(q).join(q + q) + q;
   return table.schema ? `${one(table.schema)}.${one(table.name)}` : one(table.name);
 }

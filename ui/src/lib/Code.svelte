@@ -5,13 +5,13 @@
   import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
   import { syntaxHighlighting, HighlightStyle, bracketMatching } from '@codemirror/language';
   import { autocompletion, completionKeymap } from '@codemirror/autocomplete';
-  import { sql, MySQL, PostgreSQL } from '@codemirror/lang-sql';
+  import { sql, MySQL, PostgreSQL, SQLite } from '@codemirror/lang-sql';
   import { tags } from '@lezer/highlight';
 
   let {
     value = $bindable(''), language = 'text', schema = {}, readonly = false, placeholder = '', label = 'Editor', onrun,
   }: {
-    value?: string; language?: 'text' | 'mysql' | 'postgres'; schema?: Record<string, string[]>; readonly?: boolean;
+    value?: string; language?: 'text' | 'mysql' | 'postgres' | 'sqlite'; schema?: Record<string, string[]>; readonly?: boolean;
     placeholder?: string; label?: string; onrun?: (selection: string) => void;
   } = $props();
 
@@ -27,7 +27,7 @@
   ]);
 
   const extension = () =>
-    language === 'text' ? [] : sql({ dialect: language === 'postgres' ? PostgreSQL : MySQL, schema, upperCaseKeywords: true });
+    language === 'text' ? [] : sql({ dialect: language === 'postgres' ? PostgreSQL : language === 'sqlite' ? SQLite : MySQL, schema, upperCaseKeywords: true });
 
   onMount(() => {
     view = new EditorView({

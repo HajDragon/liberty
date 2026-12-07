@@ -25,7 +25,7 @@
   let saved = $state<Saved[]>(read('liberty.saved'));
   let side = $state<'' | 'history' | 'saved'>('');
 
-  const language = $derived(ctx.engine === 'postgres' ? 'postgres' : 'mysql');
+  const language = $derived(ctx.engine === 'postgres' || ctx.engine === 'sqlite' ? ctx.engine : 'mysql');
   // Exporting runs the statement again, so it is offered only for a single read.
   const exportable = $derived(/^\s*(select|show)\b[^;]*;?\s*$/i.test(ran));
 

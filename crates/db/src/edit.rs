@@ -67,7 +67,8 @@ fn value(
     }
     params.push(v.clone());
     match d {
-        Dialect::MySql => "?".into(),
+        // SQLite converts text to the column's type by itself.
+        Dialect::MySql | Dialect::Sqlite => "?".into(),
         // Sent as text and converted by the server to the column's own type.
         Dialect::Postgres => format!("${}::text::{}", params.len(), column.kind),
     }
@@ -129,7 +130,7 @@ fn build(
             if names.is_empty() {
                 match d {
                     Dialect::MySql => format!("INSERT INTO {table} () VALUES ()"),
-                    Dialect::Postgres => format!("INSERT INTO {table} DEFAULT VALUES"),
+                    Dialect::Postgres | Dialect::Sqlite => format!("INSERT INTO {table} DEFAULT VALUES"),
                 }
             } else {
                 format!("INSERT INTO {table} ({}) VALUES ({})", names.join(", "), values.join(", "))
@@ -194,6 +195,17 @@ impl Conn {
                     }
                 }
                 tx.commit().map_err(pg_error)?;
+            }
+            Conn::Lite(conn) => {
+                // Take the write lock up front instead of failing halfway while the app writes.
+                let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                for s in &statements {
+                    let affected = tx.execute(&s.sql, rusqlite::params_from_iter(&s.params))? as u64;
+                    if affected != 1 {
+                        return Err(wrong(affected, &s.sql));
+                    }
+                }
+                tx.commit()?;
             }
         }
         Ok(())

@@ -48,6 +48,16 @@ but left unticked. Redis on Windows is a community build. PHP 8.6 has no Redis
 extension yet. A Meilisearch update starts with an empty index: run
 `php artisan scout:import` again.
 
+## Your projects' databases
+
+The **Database** screen lists each Laravel project with the database its `.env`
+names, and **Edit data** on the Laravel screen opens it. MySQL, MariaDB and
+PostgreSQL databases on Liberty's own servers open in the full editor. A SQLite
+file inside the project opens for browsing, row editing, SQL and CSV, with the
+app still running; **Save a snapshot** first if the data matters. Not for SQLite:
+structure editing, and editing rows of a table without a primary or unique key.
+Databases on other servers and of production projects are not opened.
+
 ## Command line and coding agents
 
 `liberty-cli.exe php`, `composer` and `artisan` use the PHP of the project folder
@@ -91,7 +101,7 @@ The tests that run real servers download them into a folder you choose:
 | Path | Contents |
 |------|----------|
 | `crates/core` | downloads, config, services, sites, certificates, PHP, backups |
-| `crates/db` | database editor for MySQL, MariaDB and PostgreSQL |
+| `crates/db` | database editor for MySQL, MariaDB, PostgreSQL and SQLite |
 | `crates/hosts-helper` | the only part that runs with administrator rights |
 | `crates/cli` | `liberty-cli`: command line and MCP server |
 | `src-tauri` | window, tray and the requests the interface can make |

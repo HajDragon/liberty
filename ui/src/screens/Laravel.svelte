@@ -284,6 +284,7 @@
         <br /><span class="mono muted small">{project.dir}</span>
       </span>
       <button onclick={() => act('open', () => api('open', { what: 'site', name }))}>Open site</button>
+      <button onclick={() => go('database', `project:${name}`)}>Edit data</button>
       <button onclick={() => act('open', () => api('open', { what: 'terminal', name }))}>Terminal</button>
       <button onclick={() => act('open', () => api('open', { what: 'folder', name }))}>Folder</button>
     </section>

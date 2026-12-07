@@ -1,7 +1,8 @@
-//! Database editor backend for MySQL, MariaDB and PostgreSQL on this PC.
+//! Database editor backend for MySQL, MariaDB, PostgreSQL and SQLite on this PC.
 
 mod ddl;
 mod edit;
+mod lite;
 
 pub use ddl::{statements, Action, ColumnDef};
 pub use edit::Change;
@@ -15,21 +16,22 @@ use std::time::{Duration, Instant};
 pub enum Dialect {
     MySql,
     Postgres,
+    Sqlite,
 }
 
 impl Dialect {
     pub fn of(engine: &str) -> Dialect {
-        if engine == "postgres" {
-            Dialect::Postgres
-        } else {
-            Dialect::MySql
+        match engine {
+            "postgres" => Dialect::Postgres,
+            "sqlite" => Dialect::Sqlite,
+            _ => Dialect::MySql,
         }
     }
 
     pub fn ident(self, name: &str) -> String {
         match self {
             Dialect::MySql => format!("`{}`", name.replace('`', "``")),
-            Dialect::Postgres => format!("\"{}\"", name.replace('"', "\"\"")),
+            Dialect::Postgres | Dialect::Sqlite => format!("\"{}\"", name.replace('"', "\"\"")),
         }
     }
 
@@ -45,7 +47,7 @@ impl Dialect {
     pub fn literal(self, value: &str) -> String {
         let escaped = match self {
             Dialect::MySql => value.replace('\\', "\\\\").replace('\'', "\\'").replace('\0', "\\0"),
-            Dialect::Postgres => value.replace('\0', "").replace('\'', "''"),
+            Dialect::Postgres | Dialect::Sqlite => value.replace('\0', "").replace('\'', "''"),
         };
         format!("'{escaped}'")
     }
@@ -151,12 +153,14 @@ pub struct Variable {
 pub enum Conn {
     My(mysql::Conn, Target),
     Pg(Box<postgres::Client>),
+    Lite(rusqlite::Connection),
 }
 
 /// Interrupts a running statement from another thread.
 pub enum Canceller {
     My(Target, u32),
     Pg(postgres::CancelToken),
+    Lite(rusqlite::InterruptHandle),
 }
 
 impl Canceller {
@@ -167,6 +171,7 @@ impl Canceller {
                 other.query(&format!("KILL QUERY {id}"), 1)?;
             }
             Canceller::Pg(token) => token.cancel_query(postgres::NoTls)?,
+            Canceller::Lite(handle) => handle.interrupt(),
         }
         Ok(())
     }
@@ -221,6 +226,10 @@ fn text(row: &[Option<String>], i: usize) -> String {
 
 impl Conn {
     pub fn open(target: &Target) -> Result<Conn> {
+        // For SQLite the "database" is the file.
+        if Dialect::of(&target.engine) == Dialect::Sqlite {
+            return Ok(Conn::Lite(lite::open(&target.database)?));
+        }
         if Dialect::of(&target.engine) == Dialect::Postgres {
             let database = if target.database.is_empty() { "postgres" } else { &target.database };
             let mut config = postgres::Config::new();
@@ -262,6 +271,7 @@ impl Conn {
         match self {
             Conn::My(..) => Dialect::MySql,
             Conn::Pg(_) => Dialect::Postgres,
+            Conn::Lite(_) => Dialect::Sqlite,
         }
     }
 
@@ -269,6 +279,7 @@ impl Conn {
         match self {
             Conn::My(c, target) => Canceller::My(target.clone(), c.connection_id()),
             Conn::Pg(c) => Canceller::Pg(c.cancel_token()),
+            Conn::Lite(c) => Canceller::Lite(c.get_interrupt_handle()),
         }
     }
 
@@ -320,6 +331,10 @@ impl Conn {
                     }
                 }
             }
+            Conn::Lite(_) => {}
+        }
+        if let Conn::Lite(conn) = self {
+            grids = lite::query(conn, sql, cap)?;
         }
         let ms = started.elapsed().as_millis() as u64;
         for grid in &mut grids {
@@ -336,6 +351,7 @@ impl Conn {
         let sql = match self.dialect() {
             Dialect::MySql => "SHOW DATABASES",
             Dialect::Postgres => "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname",
+            Dialect::Sqlite => "SELECT name FROM pragma_database_list",
         };
         Ok(self.select(sql)?.iter().map(|r| text(r, 0)).collect())
     }
@@ -354,6 +370,10 @@ impl Conn {
                  JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p','v','m','f') \
                  AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg\\_toast%' \
                  ORDER BY 1, 2"
+                .to_string(),
+            // SQLite keeps no row estimate or table size.
+            Dialect::Sqlite => "SELECT '', name, type = 'view', 0, 0 FROM sqlite_master WHERE type IN ('table', 'view') \
+                 AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name"
                 .to_string(),
         };
         Ok(self
@@ -385,6 +405,7 @@ impl Conn {
                  LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
                  WHERE a.attrelid = {reg} AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum"
             ),
+            Dialect::Sqlite => format!("SELECT name, type, \"notnull\" = 0 AND pk = 0, dflt_value, '', '' FROM pragma_table_info({n})"),
         };
         let columns: Vec<Column> = self
             .select(&columns_sql)?
@@ -415,6 +436,12 @@ impl Conn {
                  JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY k(attnum, ord) ON true \
                  JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum \
                  WHERE ix.indrelid = {reg} AND ix.indpred IS NULL AND ix.indexprs IS NULL ORDER BY i.relname, k.ord"
+            ),
+            // An integer primary key has no index of its own, so the key comes from the columns.
+            Dialect::Sqlite => format!(
+                "SELECT 'PRIMARY' AS i, name, 1, 1, pk AS ord FROM pragma_table_info({n}) WHERE pk > 0 UNION ALL \
+                 SELECT l.name, c.name, l.\"unique\", 0, c.seqno FROM pragma_index_list({n}) l JOIN pragma_index_info(l.name) c \
+                 WHERE l.origin <> 'pk' AND l.partial = 0 ORDER BY i, ord"
             ),
         };
         let mut indexes: Vec<Index> = Vec::new();
@@ -461,6 +488,9 @@ impl Conn {
                     rule("con.confupdtype")
                 )
             }
+            Dialect::Sqlite => format!(
+                "SELECT 'fk' || id, \"from\", '', \"table\", COALESCE(\"to\", ''), on_delete, on_update FROM pragma_foreign_key_list({n}) ORDER BY id, seq"
+            ),
         };
         let mut foreign_keys: Vec<ForeignKey> = Vec::new();
         for r in self.select(&fk_sql)? {
@@ -489,7 +519,7 @@ impl Conn {
                 ))?;
                 rows.first().is_none_or(|r| matches!(text(r, 0).to_ascii_lowercase().as_str(), "innodb" | ""))
             }
-            Dialect::Postgres => true,
+            Dialect::Postgres | Dialect::Sqlite => true,
         };
         let key = edit::row_key(&columns, &indexes);
         Ok(TableMeta {
@@ -512,6 +542,7 @@ impl Conn {
                 match d {
                     Dialect::MySql => format!("{col} LIKE {pattern}"),
                     Dialect::Postgres => format!("{col}::text ILIKE {pattern}"),
+                    Dialect::Sqlite => format!("{col} LIKE {pattern} ESCAPE '\\'"),
                 }
             };
             let compare = |op: &str| format!("{col} {op} {}", d.literal(&f.value));
@@ -567,12 +598,22 @@ impl Conn {
         text(rows.first().context("no count")?, 0).parse().context("no count")
     }
 
+    /// A database file has no server behind it.
+    fn server_only(&self) -> Result<()> {
+        if self.dialect() == Dialect::Sqlite {
+            bail!("SQLite has no server settings, users or processes");
+        }
+        Ok(())
+    }
+
     pub fn variables(&mut self) -> Result<Vec<Variable>> {
+        self.server_only()?;
         let sql = match self.dialect() {
             Dialect::MySql => "SHOW GLOBAL VARIABLES",
             Dialect::Postgres => {
                 "SELECT name, COALESCE(setting,'') || COALESCE(' ' || unit, ''), category, short_desc FROM pg_settings ORDER BY name"
             }
+            Dialect::Sqlite => unreachable!(),
         };
         Ok(self
             .select(sql)?
@@ -587,26 +628,31 @@ impl Conn {
     }
 
     pub fn processes(&mut self) -> Result<Grid> {
+        self.server_only()?;
         let sql = match self.dialect() {
             Dialect::MySql => "SHOW FULL PROCESSLIST",
             Dialect::Postgres => {
                 "SELECT pid, usename, datname, state, query_start, left(query, 400) AS query FROM pg_stat_activity WHERE datname IS NOT NULL ORDER BY pid"
             }
+            Dialect::Sqlite => unreachable!(),
         };
         Ok(self.query(sql, 500)?.into_iter().next().unwrap_or_default())
     }
 
     pub fn users(&mut self) -> Result<Grid> {
+        self.server_only()?;
         let sql = match self.dialect() {
             Dialect::MySql => "SELECT User AS user, Host AS host, plugin FROM mysql.user ORDER BY User, Host",
             Dialect::Postgres => {
                 "SELECT rolname AS user, rolsuper AS superuser, rolcreatedb AS create_db, rolcanlogin AS login FROM pg_roles WHERE rolname NOT LIKE 'pg\\_%' ORDER BY rolname"
             }
+            Dialect::Sqlite => unreachable!(),
         };
         Ok(self.query(sql, 1000)?.into_iter().next().unwrap_or_default())
     }
 
     pub fn grants(&mut self, user: &str, host: &str) -> Result<Vec<String>> {
+        self.server_only()?;
         let d = self.dialect();
         let sql = match d {
             Dialect::MySql => format!("SHOW GRANTS FOR {}@{}", d.literal(user), d.literal(host)),
@@ -614,6 +660,7 @@ impl Conn {
                 "SELECT DISTINCT privilege_type || ' on ' || table_schema || '.' || table_name FROM information_schema.role_table_grants WHERE grantee = {} ORDER BY 1 LIMIT 500",
                 d.literal(user)
             ),
+            Dialect::Sqlite => unreachable!(),
         };
         Ok(self.select(&sql)?.iter().map(|r| text(r, 0)).collect())
     }
@@ -622,6 +669,10 @@ impl Conn {
     pub fn definition(&mut self, schema: &str, name: &str) -> Result<String> {
         let d = self.dialect();
         match d {
+            Dialect::Sqlite => {
+                let rows = self.select(&format!("SELECT sql FROM sqlite_master WHERE name = {}", d.literal(name)))?;
+                Ok(text(rows.first().context("not found")?, 0) + ";")
+            }
             Dialect::MySql => {
                 let rows = self.select(&format!("SHOW CREATE TABLE {}", d.table(schema, name)))?;
                 Ok(text(rows.first().context("not found")?, 1) + ";")

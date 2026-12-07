@@ -37,6 +37,17 @@ pub struct Project {
 }
 
 #[derive(Serialize)]
+pub struct ProjectDatabase {
+    pub project: String,
+    /// "sqlite", "mysql", "mariadb", "postgres", or empty with a note saying why not.
+    pub engine: String,
+    /// What the editor opens: the database name, or the project name for SQLite.
+    pub database: String,
+    pub label: String,
+    pub note: Option<String>,
+}
+
+#[derive(Serialize)]
 pub struct Check {
     pub id: &'static str,
     pub ok: bool,
@@ -588,6 +599,52 @@ impl Stack {
             .iter()
             .map(|v| catalog::series("php", v))
             .find(|s| catalog::version_key(s) >= catalog::version_key(minimum))
+    }
+
+    /// The SQLite file a project's .env names, if it is a real file inside the project.
+    pub fn project_sqlite(&self, name: &str) -> Result<PathBuf> {
+        let dir = self.site(name)?.dir;
+        let env = fs::read_to_string(dir.join(".env")).context("this project has no .env")?;
+        if envfile::get(&env, "APP_ENV").as_deref() == Some("production") {
+            bail!("APP_ENV is production, so Liberty does not open its database");
+        }
+        if driver(&env) != "sqlite" || envfile::get(&env, "DB_URL").is_some_and(|u| !u.is_empty()) {
+            bail!("this project does not use a SQLite file");
+        }
+        let file = Self::sqlite_file(&dir, &env).canonicalize().context("the SQLite file does not exist yet: run the migrations")?;
+        // Compared after resolving, so "../" cannot lead out of the project.
+        if !file.starts_with(dir.canonicalize()?) {
+            bail!("the SQLite file is outside the project");
+        }
+        Ok(file)
+    }
+
+    /// Which database each Laravel project uses, for the database editor.
+    pub fn project_databases(&self) -> Vec<ProjectDatabase> {
+        let one = |site: SiteInfo| {
+            let env = fs::read_to_string(site.dir.join(".env")).unwrap_or_default();
+            let found: Result<(String, String, String)> = (|| {
+                if env.is_empty() {
+                    bail!("this project has no .env");
+                }
+                if envfile::get(&env, "APP_ENV").as_deref() == Some("production") {
+                    bail!("APP_ENV is production, so Liberty does not open its database");
+                }
+                if driver(&env) == "sqlite" {
+                    let file = self.project_sqlite(&site.name)?;
+                    let file = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    return Ok(("sqlite".into(), site.name.clone(), file));
+                }
+                let engine = self.own_database(&env).context("it uses a server that is not Liberty's")?;
+                let database = envfile::get(&env, "DB_DATABASE").filter(|d| !d.is_empty()).context("DB_DATABASE is empty")?;
+                Ok((engine.to_string(), database.clone(), database))
+            })();
+            match found {
+                Ok((engine, database, label)) => ProjectDatabase { project: site.name, engine, database, label, note: None },
+                Err(e) => ProjectDatabase { project: site.name, engine: String::new(), database: String::new(), label: String::new(), note: Some(e.to_string()) },
+            }
+        };
+        self.sites().into_iter().filter(|s| s.laravel).map(one).collect()
     }
 
     pub fn health(&self, name: &str) -> Result<Vec<Check>> {

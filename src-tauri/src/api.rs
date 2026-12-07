@@ -31,6 +31,12 @@ impl App {
     }
 
     fn target(&self, engine: &str, database: &str) -> Result<Target> {
+        // For SQLite the UI names a project; the file comes from that project's .env, never from the UI.
+        if engine == "sqlite" {
+            let file = self.stack.project_sqlite(database)?;
+            let database = file.to_string_lossy().into_owned();
+            return Ok(Target { engine: engine.into(), port: 0, user: String::new(), password: String::new(), database });
+        }
         if !["mysql", "mariadb", "postgres"].contains(&engine) {
             bail!("unknown database engine");
         }
@@ -388,6 +394,7 @@ impl App {
             "read_log" => json!(stack.read_log(&name()?)?),
 
             // ---------- database editor ----------
+            "project_databases" => json!(stack.project_databases()),
             "databases" => json!(self.connect(a)?.databases()?),
             "tables" => {
                 let database: String = arg(a, "database")?;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { api, pickFile, pickSave } from '../lib/api';
   import { act, app, ask, bytes, go, toast } from '../lib/state.svelte';
   import Modal from '../lib/Modal.svelte';
@@ -14,9 +15,16 @@
 
   type Info = TableRef & { rows: number; bytes: number };
   type Tab = 'data' | 'structure' | 'sql' | 'diagram' | 'server';
+  type Owned = { project: string; engine: string; database: string; label: string; note: string | null };
+
+  const SERVERS = ['mysql', 'mariadb', 'postgres'];
+  const NAMES: Record<string, string> = { sqlite: 'SQLite', mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL' };
 
   const engines = $derived(app.overview!.services.filter((s) => ['mysql', 'mariadb', 'postgres'].includes(s.id) && s.installed));
   let engine = $state(['mysql', 'mariadb', 'postgres'].includes(app.focus) ? app.focus : '');
+  let owned = $state<Owned[] | null>(null);
+  // The project database asked for, until its server is up and shows it.
+  let wanted = '';
   let databases = $state<string[]>([]);
   let database = $state('');
   let tables = $state<Info[]>([]);
@@ -31,23 +39,78 @@
   let columnsFor = $state<Record<string, string[]>>({});
 
   const service = $derived(engines.find((e) => e.id === engine));
-  const running = $derived(service?.state === 'running');
+  const file = $derived(engine === 'sqlite');
+  // A database file needs no server.
+  const running = $derived(file || service?.state === 'running');
+  const project = $derived(owned?.find((o) => o.engine === engine && o.database === database) ?? null);
+  const TABS = $derived(
+    [['data', 'Data'], ['structure', 'Structure'], ['sql', 'SQL'], ['diagram', 'Diagram'], ['server', 'Server']].filter(([k]) => !file || (k !== 'structure' && k !== 'server')),
+  );
   const ctx = $derived({ engine, database });
   const shown = $derived(tables.filter((t) => t.name.toLowerCase().includes(search.toLowerCase())));
   const system = $derived(['mysql', 'information_schema', 'performance_schema', 'sys', 'postgres'].includes(database));
 
   $effect(() => {
-    if (!engines.some((e) => e.id === engine) && engines.length) {
+    if (owned && engine !== 'sqlite' && !engines.some((e) => e.id === engine) && engines.length) {
       engine = (engines.find((e) => e.state === 'running') ?? engines[0]).id;
     }
   });
   $effect(() => {
-    if (engine && running) loadDatabases();
+    if (engine && engine !== 'sqlite' && running) loadDatabases();
   });
 
+  onMount(async () => {
+    try {
+      const found = await api<Owned[]>('project_databases');
+      const asked = found.find((o) => `project:${o.project}` === app.focus && o.engine);
+      // Coming from a server's Browse button keeps that server.
+      const ready = (o: Owned) => o.engine === 'sqlite' || engines.some((e) => e.id === o.engine && e.state === 'running');
+      // Prefer one that can be shown at once over one whose server is stopped.
+      const first = asked ?? (SERVERS.includes(app.focus) ? undefined : (found.find(ready) ?? found.find((o) => o.engine)));
+      owned = found;
+      if (first) await openProject(first);
+    } catch (e) {
+      owned = [];
+      toast(String(e), true);
+    }
+  });
+
+  function clear() {
+    database = '';
+    databases = [];
+    tables = [];
+    table = null;
+    tab = 'sql';
+  }
+
+  async function openProject(o: Owned) {
+    if (engine === o.engine && database === o.database) return;
+    const same = engine === o.engine;
+    clear();
+    engine = o.engine;
+    if (o.engine === 'sqlite') {
+      database = o.database;
+      await loadTables();
+      // Loading takes a moment: do not override a table clicked meanwhile.
+      if (!table && tables.length && engine === 'sqlite' && database === o.database) pick(tables[0]);
+    } else {
+      wanted = o.database;
+      // A change of server loads by itself.
+      if (same && running) await loadDatabases();
+    }
+  }
+
   async function loadDatabases(select?: string) {
+    if (!select && wanted) select = wanted;
     try {
       databases = await api('databases', { engine });
+      if (select && select === wanted) {
+        wanted = '';
+        if (!databases.includes(select)) {
+          toast(`${select} does not exist yet. Set the project up on the Laravel screen.`, true);
+          select = undefined;
+        }
+      }
       const hidden = ['information_schema', 'performance_schema', 'sys', 'mysql'];
       const next = select ?? (databases.includes(database) ? database : (databases.find((d) => !hidden.includes(d)) ?? databases[0] ?? ''));
       await openDatabase(next);
@@ -88,12 +151,12 @@
 
   function pick(t: TableRef) {
     table = tables.find((x) => x.name === t.name && x.schema === t.schema) ?? null;
-    if (tab !== 'structure') tab = 'data';
+    if (tab !== 'structure' || file) tab = 'data';
     version++;
   }
 
   async function refreshAll() {
-    await loadDatabases();
+    await (file ? loadTables() : loadDatabases());
     version++;
   }
 
@@ -108,6 +171,10 @@
       database = '';
       loadDatabases();
     }
+  }
+  async function snapshot() {
+    const name = database;
+    await act('dump', () => api('snapshot', { name, label: 'before editing' }), 'Snapshot saved. Restore it on the Laravel screen, Database tab.');
   }
   async function backup() {
     await act('dump', async () => toast(`Backup written to ${await api('backup', ctx)}`));
@@ -146,7 +213,9 @@
   }
 </script>
 
-{#if !engines.length}
+{#if owned === null}
+  <p class="muted">Looking for your databases…</p>
+{:else if !engines.length && !owned.some((o) => o.engine)}
   <div class="col">
     <h1>Database</h1>
     <section class="glass card col"><p>No database server is installed yet.</p><div><button class="primary" onclick={() => go('packages', 'mysql')}>Open Packages</button></div></section>
@@ -154,26 +223,43 @@
 {:else}
   <div class="layout">
     <aside class="glass">
-      <select bind:value={engine} onchange={() => { database = ''; databases = []; tables = []; table = null; }} aria-label="Server">
+      {#if owned.length}
+        <span class="muted small">Your projects</span>
+        <div class="projects">
+          {#each owned as o (o.project)}
+            <button class="ghost entry" class:on={project?.project === o.project} disabled={!o.engine} title={o.note ?? `${NAMES[o.engine]}: ${o.label}`} onclick={() => openProject(o)}>
+              <span class="name">{o.project}</span>
+              <span class="muted small kind">{o.engine ? NAMES[o.engine] : 'unavailable'}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+      <select bind:value={engine} onchange={() => { wanted = ''; clear(); }} aria-label="Server">
+        {#if file}<option value="sqlite">SQLite file</option>{/if}
         {#each engines as e}<option value={e.id}>{e.label} {e.state === 'running' ? '' : '(stopped)'}</option>{/each}
       </select>
       {#if running}
+        {#if !file}
         <div class="row nowrap">
           <select class="grow" value={database} onchange={(e) => openDatabase(e.currentTarget.value)} aria-label="Database">
             {#each databases as d}<option value={d}>{d}</option>{/each}
           </select>
           <button class="tiny" title="New database" aria-label="New database" onclick={newDatabase}>+</button>
         </div>
+        {/if}
         <input type="search" placeholder="Find table" bind:value={search} aria-label="Find table" />
         <div class="tables">
           {#each shown as t (t.schema + '.' + t.name)}
-            <button class="ghost entry" class:on={table?.name === t.name && table?.schema === t.schema} onclick={() => pick(t)} title="{t.rows} rows (estimate), {bytes(t.bytes)}">
+            <button class="ghost entry" class:on={table?.name === t.name && table?.schema === t.schema} onclick={() => pick(t)} title={file ? t.name : `${t.rows} rows (estimate), ${bytes(t.bytes)}`}>
               <span class="icon">{t.view ? '◇' : '▦'}</span>
               <span class="name">{engine === 'postgres' && t.schema !== 'public' ? `${t.schema}.` : ''}{t.name}</span>
             </button>
           {:else}<p class="muted small">No tables.</p>{/each}
         </div>
         <div class="row tools">
+          {#if file}
+            <button class="tiny wide" onclick={snapshot} disabled={app.busy.dump}>Save a snapshot</button>
+          {:else}
           <button class="tiny" onclick={newTable}>+ Table</button>
           <button class="tiny" onclick={backup} disabled={app.busy.dump}>Backup</button>
           <button class="tiny" onclick={exportSql}>Export</button>
@@ -182,6 +268,7 @@
           <button class="tiny" onclick={() => (connect = true)}>Connect…</button>
           {#if engine !== 'postgres'}<button class="tiny" onclick={copyAcross}>Copy to…</button>{/if}
           {#if !system && database}<button class="tiny danger" onclick={dropDatabase}>Drop</button>{/if}
+          {/if}
         </div>
       {/if}
     </aside>
@@ -197,12 +284,12 @@
       {:else}
         <div class="row between">
           <div class="segmented" role="tablist">
-            {#each [['data', 'Data'], ['structure', 'Structure'], ['sql', 'SQL'], ['diagram', 'Diagram'], ['server', 'Server']] as [key, label]}
+            {#each TABS as [key, label]}
               <button role="tab" aria-selected={tab === key} class:on={tab === key} disabled={!table && (key === 'data' || key === 'structure')} onclick={() => (tab = key as Tab)}>{label}</button>
             {/each}
           </div>
           <div class="row">
-            <b>{database}{table ? ` › ${table.name}` : ''}</b>
+            <b>{file ? `${database} › ${project?.label ?? 'SQLite'}` : database}{table ? ` › ${table.name}` : ''}</b>
             <button class="tiny ghost" onclick={refreshAll} title="Reload" aria-label="Reload">⟳</button>
           </div>
         </div>
@@ -255,6 +342,9 @@
   .layout { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 12px; height: 100%; }
   aside, .main { display: flex; flex-direction: column; gap: 8px; padding: 12px; min-height: 0; }
   .nowrap { flex-wrap: nowrap; }
+  .projects { max-height: 30%; overflow: auto; display: flex; flex-direction: column; gap: 1px; flex: none; }
+  .kind { margin-left: auto; }
+  .tools .wide { grid-column: 1 / -1; }
   .tables { flex: 1; min-height: 60px; overflow: auto; display: flex; flex-direction: column; gap: 1px; }
   .entry { justify-content: flex-start; border-radius: 9px; min-height: 30px; flex: none; }
   .entry.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
