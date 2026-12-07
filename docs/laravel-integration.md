@@ -1,6 +1,7 @@
 # Laravel in Liberty: what is possible
 
-Analysis, 7 December 2026. Nothing here is built yet.
+Analysis, 7 December 2026. Written before any of it was built. Built since: the
+repairs, project detection, health checks, one-click setup and `.env` sync.
 Herd means Laravel Herd for Windows 2.4.0.
 
 ## Short version

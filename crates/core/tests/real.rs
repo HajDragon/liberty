@@ -2,7 +2,7 @@
 //! LIBERTY_TEST_ROOT=<folder> cargo test -p liberty-core --test real -- --ignored --test-threads=1
 //! Downloads are cached in <folder>/downloads. Nothing outside <folder> is touched.
 
-use liberty_core::{catalog, config, settings::Site, util, Stack};
+use liberty_core::{catalog, config, envfile, settings::Site, util, Stack};
 use std::{fs, path::PathBuf};
 
 fn root() -> PathBuf {
@@ -270,5 +270,59 @@ fn version_switch_keeps_data() {
         sql("DROP DATABASE sw");
     }));
     stack.stop("mariadb", false).unwrap();
+    result.unwrap();
+}
+
+#[test]
+#[ignore]
+fn laravel_project_is_created_checked_and_moved_to_mysql() {
+    let stack = open();
+    install(&stack, "nginx", "1.30.8");
+    install(&stack, "php", "8.5.13");
+    install(&stack, "mysql", "8.4.13");
+    let composer = catalog::packages().into_iter().find(|p| p.service == "composer").unwrap();
+    catalog::install(&stack.root, &composer, &|_, _| {}).unwrap();
+    let dir = stack.root.www().join("shop-app");
+    let _ = fs::remove_dir_all(&dir);
+
+    // Command-line PHP reads Liberty's settings, so the drivers are there.
+    let env = stack.php_env("8.5").unwrap();
+    let ini = util::run(util::command(&env.exe).arg("--ini").envs(env.vars.clone())).unwrap();
+    assert!(ini.contains(r"shell\8.5\php.ini"), "{ini}");
+
+    stack.create_project("shop-app", "laravel").unwrap();
+    let read = || fs::read_to_string(dir.join(".env")).unwrap();
+    assert_eq!(envfile::get(&read(), "APP_URL").unwrap(), "https://shop-app.test:18443");
+    let status = stack.migration_status("shop-app").unwrap();
+    assert!(status.contains("Ran") && !status.contains("Pending"), "{status}");
+    let check = |id: &str| stack.health("shop-app").unwrap().into_iter().find(|c| c.id == id);
+    for id in ["php", "extensions", "install", "env", "key", "database", "sync"] {
+        let c = check(id).unwrap_or_else(|| panic!("no {id} check"));
+        assert!(c.ok, "{id}: {}", c.detail);
+    }
+    assert!(stack.fix("shop-app", "key").is_err(), "an existing key must stay");
+
+    let before = read();
+    let keys: Vec<String> = stack.env_plan("shop-app", Some("mysql")).unwrap().into_iter().filter(|c| c.selected).map(|c| c.key).collect();
+    stack.env_apply("shop-app", Some("mysql"), &keys).unwrap();
+    assert_eq!(envfile::get(&read(), "APP_KEY"), envfile::get(&before, "APP_KEY"));
+    let backups: Vec<_> = fs::read_dir(stack.root.backups().join("env")).unwrap().flatten().collect();
+    assert!(backups.iter().any(|f| fs::read_to_string(f.path()).unwrap() == before));
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        assert_eq!(check("start_db").unwrap().fix.as_deref(), Some("Start"));
+        stack.fix("shop-app", "start_db").unwrap();
+        assert!(!check("database").unwrap().ok);
+        stack.fix("shop-app", "database").unwrap();
+        assert!(check("database").unwrap().ok);
+        stack.fix("shop-app", "migrate").unwrap();
+        let status = stack.migration_status("shop-app").unwrap();
+        assert!(status.contains("Ran") && !status.contains("Pending"), "{status}");
+
+        fs::write(dir.join(".env"), envfile::set(&read(), "APP_ENV", Some("production"))).unwrap();
+        assert!(stack.fix("shop-app", "migrate").is_err());
+        assert!(stack.env_apply("shop-app", None, &["APP_URL".into()]).is_err());
+    }));
+    let _ = stack.stop_all();
     result.unwrap();
 }

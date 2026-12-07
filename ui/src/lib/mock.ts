@@ -15,7 +15,7 @@ const services = [
   service('mailpit', 'Mailpit', '1.34.1', 8025, 'stopped'),
 ];
 const site = (name: string, php: string, https = true, in_www = true) => ({
-  name, php, https, in_www, dir: `C:\\liberty\\www\\${name}`, root: `C:\\liberty\\www\\${name}${name === 'shop' ? '\\public' : ''}`,
+  name, php, https, in_www, laravel: name === 'shop', dir: `C:\\liberty\\www\\${name}`, root: `C:\\liberty\\www\\${name}${name === 'shop' ? '\\public' : ''}`,
 });
 const sites = [site('shop', '8.5'), site('blog', '8.4'), site('api', '8.5', false, false)];
 

@@ -1,6 +1,6 @@
 //! "New project": folders that become sites straight away.
 
-use crate::{catalog, sites::valid_name, util::{command, run, write_atomic}, Stack};
+use crate::{catalog, sites::valid_name, util::{run, write_atomic}, Stack};
 use anyhow::{bail, Context, Result};
 use std::fs;
 
@@ -33,27 +33,22 @@ impl Stack {
             }
             _ => bail!("unknown project type {kind}"),
         }
-        self.refresh_sites()
+        self.refresh_sites()?;
+        if kind == "laravel" {
+            self.set_app_url(name)?;
+        }
+        Ok(())
     }
 
     fn composer_create(&self, name: &str, package: &str) -> Result<()> {
-        let version = catalog::installed(&self.root, "composer")
-            .into_iter()
-            .next()
-            .context("install Composer first (Packages screen)")?;
-        let phar = self.root.version_dir("composer", &version).join("composer.phar");
         let series = self.php_list().into_iter().find(|p| p.default).context("install PHP first")?.series;
-        let id = format!("php:{series}");
-        let ini = self.root.run().join("composer.ini");
-        let php_version = self.version(&id).context("install PHP first")?;
-        write_atomic(&ini, crate::config::php_ini(&self.root, &self.settings(), &series, &php_version))?;
-        let result = run(command(self.tool(&id, "php.exe")?)
-            .arg("-c")
-            .arg(&ini)
-            .arg(&phar)
-            .args(["create-project", "--no-interaction", "--prefer-dist", package, name])
-            .current_dir(self.root.www())
-            .env("COMPOSER_HOME", self.root.data().join("composer")));
+        // Laravel starts on SQLite and migrates while being created.
+        for extension in ["pdo_sqlite", "sqlite3"] {
+            self.set_extension(&series, extension, true)?;
+        }
+        let result = run(self
+            .composer_in(&series, &self.root.www())?
+            .args(["create-project", "--no-interaction", "--prefer-dist", package, name]));
         if let Err(e) = result {
             // Composer created this folder in this call, so removing it is safe.
             let _ = fs::remove_dir_all(self.root.www().join(name));

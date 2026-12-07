@@ -13,7 +13,7 @@ pub struct Backup {
 
 impl Stack {
     /// A client program already pointed at the local server with its password.
-    fn client(&self, engine: &str, program: &str) -> Result<Command> {
+    pub(crate) fn client(&self, engine: &str, program: &str) -> Result<Command> {
         let port = self.settings().port(engine).to_string();
         let password = self.password(engine)?;
         let mut cmd = command(self.tool(engine, &format!("bin/{program}.exe"))?);

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api, pickFolder } from '../lib/api';
-  import { act, app, ask, toast, type SiteInfo } from '../lib/state.svelte';
+  import { act, app, ask, go, toast, type SiteInfo } from '../lib/state.svelte';
   import Modal from '../lib/Modal.svelte';
   import Toggle from '../lib/Toggle.svelte';
 
@@ -118,6 +118,7 @@
               <td>{row.info.https ? 'on' : 'off'}</td>
               <td>
                 <div class="row" style="justify-content:flex-end">
+                  {#if row.info.laravel}<button class="tiny primary" onclick={() => go('laravel', row.info.name)}>Laravel</button>{/if}
                   <button class="tiny" onclick={() => open('folder', row.info.name)}>Folder</button>
                   <button class="tiny" onclick={() => open('terminal', row.info.name)}>Terminal</button>
                   <button class="tiny" onclick={() => (edit = { name: row.info.name, external: !row.info.in_www, config: { ...row.config } })}>Options</button>

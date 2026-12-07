@@ -9,6 +9,7 @@
   import Toasts from './lib/Toasts.svelte';
   import Dashboard from './screens/Dashboard.svelte';
   import Sites from './screens/Sites.svelte';
+  import Laravel from './screens/Laravel.svelte';
   import Php from './screens/Php.svelte';
   import Settings from './screens/Settings.svelte';
   import Database from './screens/Database.svelte';
@@ -19,6 +20,7 @@
   const pages = [
     ['dashboard', 'Dashboard', 'M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z'],
     ['sites', 'Sites', 'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18'],
+    ['laravel', 'Laravel', 'M4 5l5 3v6l5 3 6-3.500V8l-5-3-5 3M4 5v10l10 5v-3M9 14l11-6'],
     ['database', 'Database', 'M4 6c0-4 16-4 16 0s-16 4-16 0zM4 6v12c0 4 16 4 16 0V6M4 12c0 4 16 4 16 0'],
     ['php', 'PHP', 'M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16'],
     ['settings', 'Servers', 'M4 6h16M4 12h16M4 18h16M9 4v4M15 10v4M7 16v4'],
@@ -93,6 +95,7 @@
       <p class="muted">Loading…</p>
     {:else if app.page === 'dashboard'}<Dashboard />
     {:else if app.page === 'sites'}<Sites />
+    {:else if app.page === 'laravel'}<Laravel />
     {:else if app.page === 'database'}<Database />
     {:else if app.page === 'php'}<Php />
     {:else if app.page === 'settings'}<Settings />

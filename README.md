@@ -15,6 +15,13 @@ Windows asks for permission twice, only when you press the matching button:
 **Update hosts file** (so `name.test` opens) and **Trust it** on the Sites screen
 (so HTTPS shows no warning).
 
+## Laravel
+
+The **Laravel** screen checks each project and repairs what it can, **Set up
+project** gets a fresh clone running, and the `.env` card shows every change
+before writing it (the old file is kept in `backups\env`). Liberty never changes
+a project whose `APP_ENV` is `production`.
+
 ## Build
 
     pnpm --dir ui install

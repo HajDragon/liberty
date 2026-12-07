@@ -15,6 +15,7 @@ pub struct SiteInfo {
     pub https: bool,
     /// Inside www/ (true) or added by hand (false).
     pub in_www: bool,
+    pub laravel: bool,
 }
 
 /// One DNS label: lower-case letters, digits and inner dashes.
@@ -77,6 +78,7 @@ pub fn list(root: &Root, settings: &Settings, installed_php: &[String]) -> Vec<S
                 .find(|s| *s == cfg.php)
                 .or_else(|| default.clone());
             SiteInfo {
+                laravel: crate::laravel::is_project(&dir),
                 name,
                 dir,
                 root: web_root,

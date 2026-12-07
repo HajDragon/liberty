@@ -30,8 +30,8 @@ pub struct Php {
     pub values: Values,
 }
 
-pub const DEFAULT_EXTENSIONS: [&str; 10] = [
-    "curl", "fileinfo", "gd", "intl", "mbstring", "mysqli", "openssl", "pdo_mysql", "pdo_pgsql", "zip",
+pub const DEFAULT_EXTENSIONS: [&str; 12] = [
+    "curl", "fileinfo", "gd", "intl", "mbstring", "mysqli", "openssl", "pdo_mysql", "pdo_pgsql", "pdo_sqlite", "sqlite3", "zip",
 ];
 
 impl Default for Php {

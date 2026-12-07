@@ -240,6 +240,26 @@ impl App {
             "refresh_sites" => json!(stack.refresh_sites()?),
             "create_project" => json!(stack.create_project(&name()?, &arg::<String>(a, "kind")?)?),
             "project_kinds" => json!(projects::KINDS),
+            "project" => json!(stack.project(&name()?)?),
+            "health" => json!(stack.health(&name()?)?),
+            "fix" => json!(stack.fix(&name()?, &id()?)?),
+            "env_plan" => {
+                let mut changes = stack.env_plan(&name()?, arg::<Option<String>>(a, "database")?.as_deref())?;
+                // Passwords never travel to the window; env_apply works them out again.
+                for change in changes.iter_mut().filter(|c| c.secret) {
+                    for value in [&mut change.from, &mut change.to].into_iter().flatten() {
+                        if !value.is_empty() && value.as_str() != "null" {
+                            *value = "••••••".into();
+                        }
+                    }
+                }
+                json!(changes)
+            }
+            "env_apply" => {
+                let database = arg::<Option<String>>(a, "database")?;
+                json!(stack.env_apply(&name()?, database.as_deref(), &arg::<Vec<String>>(a, "keys")?)?)
+            }
+            "migration_status" => json!(stack.migration_status(&name()?)?),
             "sync_hosts" => json!(stack.sync_hosts(&self.helper)?),
             "ca_status" => json!({ "trusted": certs::is_trusted(), "path": certs::ca_cert_path(&stack.root) }),
             "trust_ca" => json!(stack.trust_ca()?),
@@ -278,23 +298,29 @@ impl App {
                         util::command("explorer").arg(path).spawn()?;
                     }
                     "terminal" => {
+                        // The site's own PHP, with its settings, Composer and the database tools.
+                        let series = match &dir {
+                            Some(site) => site.php.clone(),
+                            None => stack.php_list().into_iter().find(|p| p.default).map(|p| p.series),
+                        };
                         let path = dir.map(|s| s.dir).unwrap_or_else(|| stack.root.www());
-                        // A terminal that finds the stack's PHP and database tools first.
                         let mut front = Vec::new();
-                        let default = stack.php_list().into_iter().find(|p| p.default);
-                        if let Some(php) = default {
-                            front.push(stack.root.version_dir("php", &php.version));
-                        }
                         for db in ["mysql", "mariadb", "postgres"] {
                             if let Ok(bin) = stack.tool(db, "bin") {
                                 front.push(bin);
                             }
                         }
-                        front.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+                        let php = series.map(|series| stack.php_env(&series)).transpose()?;
+                        let (rest, vars) = match php {
+                            Some(php) => (php.path, php.vars),
+                            None => (std::env::var_os("PATH").unwrap_or_default(), Vec::new()),
+                        };
+                        front.extend(std::env::split_paths(&rest));
                         std::process::Command::new("powershell")
                             .args(["-NoExit", "-NoLogo"])
                             .current_dir(path)
                             .env("PATH", std::env::join_paths(front)?)
+                            .envs(vars)
                             .creation_flags_new_console()
                             .spawn()?;
                     }
