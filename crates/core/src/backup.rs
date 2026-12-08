@@ -80,7 +80,9 @@ impl Stack {
         if to != "mysql" {
             return self.restore(to, database, file);
         }
-        let adapted = file.with_extension("for-mysql.sql");
+        // In the temp folder: the dump may sit in a read-only folder.
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+        let adapted = std::env::temp_dir().join(format!("liberty-{}-{stamp}.for-mysql.sql", std::process::id()));
         fs::write(&adapted, mysql_collations(&fs::read_to_string(file).context("the dump is not UTF-8")?))?;
         let result = self.restore(to, database, &adapted);
         let _ = fs::remove_file(&adapted);

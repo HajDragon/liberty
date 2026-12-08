@@ -2,7 +2,11 @@
 
 use crate::{settings::Settings, util::Root};
 use serde::Serialize;
-use std::{fs, path::PathBuf};
+use std::{
+    collections::HashSet,
+    fs,
+    path::{Component, Path, PathBuf},
+};
 
 #[derive(Serialize, Clone, Debug)]
 pub struct SiteInfo {
@@ -42,16 +46,51 @@ pub fn suggest_name(folder: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
+/// True if a web root stays inside the site folder: no `..`, drive or leading slash.
+pub fn inside_folder(root: &str) -> bool {
+    Path::new(root).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
+/// Site names for the folders in www/, in the same order. Folders such as `My_Shop` and
+/// `My-Shop` would get the same name, so every later one gets a number.
+fn unique_names(folders: &[String]) -> Vec<String> {
+    let base: Vec<String> = folders.iter().map(|f| suggest_name(f)).collect();
+    let mut taken: HashSet<String> = base.iter().cloned().collect();
+    let mut seen = HashSet::new();
+    base.into_iter()
+        .map(|name| {
+            if name.is_empty() || seen.insert(name.clone()) {
+                return name;
+            }
+            let mut n = 2;
+            loop {
+                let suffix = format!("-{n}");
+                let stem = name[..name.len().min(63 - suffix.len())].trim_end_matches('-');
+                let next = format!("{stem}{suffix}");
+                if taken.insert(next.clone()) {
+                    return next;
+                }
+                n += 1;
+            }
+        })
+        .collect()
+}
+
 /// `installed_php` is newest first.
 pub fn list(root: &Root, settings: &Settings, installed_php: &[String]) -> Vec<SiteInfo> {
     let default = default_php(settings, installed_php);
     let mut folders: Vec<(String, PathBuf, bool)> = Vec::new();
-    for entry in fs::read_dir(root.www()).into_iter().flatten().flatten() {
-        if !entry.path().is_dir() {
-            continue;
-        }
-        let name = suggest_name(&entry.file_name().to_string_lossy());
-        folders.push((name, entry.path(), true));
+    let mut found: Vec<(String, PathBuf)> = fs::read_dir(root.www())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| (entry.file_name().to_string_lossy().into_owned(), entry.path()))
+        .collect();
+    found.sort();
+    let (names, dirs): (Vec<String>, Vec<PathBuf>) = found.into_iter().unzip();
+    for (name, dir) in unique_names(&names).into_iter().zip(dirs) {
+        folders.push((name, dir, true));
     }
     for (name, site) in &settings.sites {
         if !site.path.is_empty() {
@@ -65,7 +104,7 @@ pub fn list(root: &Root, settings: &Settings, installed_php: &[String]) -> Vec<S
         .filter(|(name, dir, _)| valid_name(name) && dir.is_dir())
         .map(|(name, dir, in_www)| {
             let cfg = settings.sites.get(&name).cloned().unwrap_or_default();
-            let web_root = if !cfg.root.is_empty() {
+            let web_root = if !cfg.root.is_empty() && inside_folder(&cfg.root) {
                 dir.join(&cfg.root)
             } else if dir.join("public/index.php").exists() || dir.join("public/index.html").exists() {
                 dir.join("public")
@@ -111,5 +150,21 @@ mod tests {
         }
         assert_eq!(suggest_name("My Shop_v2!"), "my-shop-v2");
         assert_eq!(suggest_name("___"), "");
+    }
+
+    #[test]
+    fn same_names_get_a_number() {
+        let folders = ["My-Shop", "My_Shop", "my-shop-2", "my shop"].map(String::from);
+        assert_eq!(unique_names(&folders), ["my-shop", "my-shop-3", "my-shop-2", "my-shop-4"]);
+    }
+
+    #[test]
+    fn web_root_stays_inside() {
+        for good in ["public", "web/public", "./public", "a..b"] {
+            assert!(inside_folder(good), "{good}");
+        }
+        for bad in ["..", "public/../..", "/etc", r"\Windows", r"C:\Windows", "C:public"] {
+            assert!(!inside_folder(bad), "{bad}");
+        }
     }
 }

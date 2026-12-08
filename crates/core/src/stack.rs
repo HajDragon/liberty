@@ -824,7 +824,7 @@ impl Stack {
         if !site.path.is_empty() && !Path::new(&site.path).is_dir() {
             bail!("the folder does not exist: {}", site.path);
         }
-        if site.root.contains("..") {
+        if !sites::inside_folder(&site.root) {
             bail!("the web root must be inside the site folder");
         }
         let name = name.to_string();

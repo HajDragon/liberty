@@ -310,6 +310,10 @@ impl Stack {
             if fs::symlink_metadata(&link).is_ok() {
                 fs::remove_dir(&link)?;
             }
+            // cmd expands %NAME% even inside quotes, so such a path cannot be passed safely.
+            if [&link, &target].iter().any(|p| p.to_string_lossy().contains('%')) {
+                bail!("terminal PHP does not work when Liberty's folder path contains %");
+            }
             // Quoted by hand: Rust quotes only for spaces, and cmd would split at & or ^.
             run(command("cmd").raw_arg(format!("/C mklink /J \"{}\" \"{}\"", link.display(), target.display())))?;
         }

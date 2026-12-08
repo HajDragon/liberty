@@ -109,6 +109,12 @@ export async function mock(method: string, args: Record<string, any>): Promise<a
     case 'variables': return [{ name: 'max_connections', value: '151', category: '', help: 'Maximum simultaneous clients.' }, { name: 'sql_mode', value: 'STRICT_TRANS_TABLES', category: '', help: '' }];
     case 'backups': return [{ name: 'mysql-shop-20261207-101500.sql', path: 'backups/mysql-shop-20261207-101500.sql', bytes: 48213 }];
     case 'backup': return 'C:\\liberty\\data\\backups\\shop.sql';
+    case 'project_databases': case 'snapshots': case 'artisan_commands': return [];
+    case 'migration_status': return 'Migration name ........ Ran';
+    case 'project': return { name: args.name, dir: `C:\\liberty\\www\\${args.name}`, version: '12.0.0', requires_php: '^8.3', php: '8.5.13', database: 'mysql', app_url: `https://${args.name}.test`, packages: [], production: false };
+    case 'health': return [{ id: 'env', ok: true, title: '.env file', detail: 'Present', fix: null }];
+    case 'env_plan': case 'project_services': case 'app_processes': return [];
+    case 'agents': return { boost: false, connected: false, shared: false, snippet: '{}' };
     default: return null;
   }
 }
