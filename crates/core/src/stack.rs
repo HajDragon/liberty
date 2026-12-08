@@ -450,6 +450,8 @@ impl Stack {
                 let series = id.strip_prefix("php:").context("unknown service")?;
                 let ini = root.generated().join("php").join(series).join("php.ini");
                 write_atomic(&ini, config::php_ini(root, &s, series, &version))?;
+                // A broken terminal link must not keep the web server's PHP from starting.
+                let _ = self.sync_terminal_php();
             }
         }
         Ok(())
@@ -799,6 +801,8 @@ impl Stack {
 
     /// Re-read the site folders and reload Nginx on the result.
     pub fn refresh_sites(&self) -> Result<()> {
+        // An installed PHP patch may be the new active one. A link problem must not fail site changes.
+        let _ = self.sync_terminal_php();
         if self.version("nginx").is_none() {
             return Ok(());
         }

@@ -244,6 +244,45 @@ fn projects_and_mail() {
     result.unwrap();
 }
 
+/// Changes made in the window reach the PHP that terminals use.
+#[test]
+#[ignore]
+fn terminal_php_follows_changes() {
+    let stack = open();
+    install(&stack, "php", "8.5.13");
+    // Only the saved switch: the real PATH is never touched.
+    stack.update(|s| s.php_in_path = true).unwrap();
+    stack.php_set_default("8.5").unwrap();
+    let ini = || fs::read_to_string(stack.root.bin().join("php/current/php.ini")).unwrap();
+
+    stack.set_extension("8.5", "sockets", true).unwrap();
+    assert!(ini().contains("extension=sockets\n"), "switched on");
+    stack.set_extension("8.5", "sockets", false).unwrap();
+    assert!(!ini().contains("extension=sockets\n"), "switched off");
+    stack.write_custom("php:8.5", "memory_limit=77M\n").unwrap();
+    let php = stack.root.bin().join("php/current/php.exe");
+    let limit = util::run(util::command(php).args(["-r", "echo ini_get('memory_limit');"]));
+    assert_eq!(limit.unwrap(), "77M", "custom line");
+
+    stack.write_custom("php:8.5", "").unwrap();
+
+    // Picking another patch release, as the Packages screen does.
+    let older = stack.root.version_dir("php", "8.5.12");
+    let copy = util::command("robocopy").arg(stack.root.version_dir("php", "8.5.13")).arg(&older).arg("/E").output();
+    assert!(copy.unwrap().status.code().unwrap() < 8, "copy failed");
+    let pin = |version: &str| {
+        let version = version.to_string();
+        stack.apply("php:8.5", move |s| s.php.entry("8.5".into()).or_default().version = version).unwrap();
+    };
+    pin("8.5.12");
+    let current = fs::canonicalize(stack.root.bin().join("php/current")).unwrap();
+    assert_eq!(current, fs::canonicalize(&older).unwrap(), "patch switch");
+
+    pin("");
+    catalog::uninstall(&stack.root, "php", "8.5.12").unwrap();
+    stack.update(|s| s.php_in_path = false).unwrap();
+}
+
 /// A brand-new folder: nothing cached, so this downloads from the internet.
 #[test]
 #[ignore]
