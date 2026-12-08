@@ -17,7 +17,7 @@ These files belong to others and keep their own terms.
 |---|---|---|
 | `ui/public/fonts/` | [Libron](https://github.com/nicoverbruggen/libron) by Nico Verbruggen | SIL Open Font License, `ui/public/fonts/LICENSE-Libron.txt` |
 | `ui/public/wallpapers/` | Photographers listed in `ui/public/wallpapers/README.md` | [Pexels License](https://www.pexels.com/license/) |
-| `ui/public/icons/` | [SVG Repo](https://www.svgrepo.com/) | Free of license restrictions, according to the project author |
+| `ui/public/icons/` | [SVG Repo](https://www.svgrepo.com/) | [SVG Repo licensing](https://www.svgrepo.com/page/licensing/): set per icon, SVG Repo License unless the icon's page says otherwise. The individual icon pages are not recorded here |
 
 The Laravel logo and name are trademarks of their owner. Liberty is not affiliated
 with Laravel. The servers Liberty downloads keep their own licenses and are not
