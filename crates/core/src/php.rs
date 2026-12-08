@@ -8,7 +8,7 @@ use crate::{
 };
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
-use std::{collections::BTreeMap, fs, io::Read, path::Path};
+use std::{collections::BTreeMap, fs, io::Read, os::windows::process::CommandExt, path::Path};
 
 #[derive(Serialize)]
 pub struct Extension {
@@ -112,9 +112,7 @@ impl Stack {
         self.version(&id).context("that PHP version is not installed")?;
         let series = series.to_string();
         self.update(|s| s.php_default = series)?;
-        if self.settings().php_in_path {
-            self.link_current_php()?;
-        }
+        self.sync_terminal_php()?;
         self.refresh_sites()
     }
 
@@ -137,10 +135,7 @@ impl Stack {
         }
         self.stop(&format!("php:{series}"), false)?;
         catalog::uninstall(&self.root, "php", version)?;
-        // The terminal link may have pointed at the folder that just went away.
-        if self.settings().php_in_path && !self.php_versions().is_empty() {
-            self.link_current_php()?;
-        }
+        self.sync_terminal_php()?;
         self.refresh_sites()
     }
 
@@ -293,6 +288,14 @@ impl Stack {
 
     // ---------- terminal PHP ----------
 
+    /// Bring terminal PHP in line after a change; does nothing while the switch is off.
+    pub(crate) fn sync_terminal_php(&self) -> Result<()> {
+        if self.settings().php_in_path && !self.php_versions().is_empty() {
+            self.link_current_php()?;
+        }
+        Ok(())
+    }
+
     fn link_current_php(&self) -> Result<std::path::PathBuf> {
         let s = self.settings();
         let installed = self.php_versions();
@@ -301,13 +304,19 @@ impl Stack {
         let version = self.version(&id).context("not installed")?;
         let target = self.root.version_dir("php", &version);
         let link = self.root.bin().join("php").join("current");
-        // remove_dir on a junction removes only the link.
-        if fs::symlink_metadata(&link).is_ok() {
-            fs::remove_dir(&link)?;
+        // Leave a correct link alone, so a `php` starting right now still finds it.
+        if fs::canonicalize(&link).ok() != Some(fs::canonicalize(&target)?) {
+            // remove_dir on a junction removes only the link.
+            if fs::symlink_metadata(&link).is_ok() {
+                fs::remove_dir(&link)?;
+            }
+            // Quoted by hand: Rust quotes only for spaces, and cmd would split at & or ^.
+            run(command("cmd").raw_arg(format!("/C mklink /J \"{}\" \"{}\"", link.display(), target.display())))?;
         }
-        run(command("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&target))?;
-        let ini = target.join("php.ini");
-        write_atomic(&ini, crate::config::php_ini(&self.root, &s, &series, &version))?;
+        // Terminals get no PHP_INI_SCAN_DIR, so the user's own lines are copied to the end.
+        let custom = crate::config::custom_files(&self.root, &id);
+        let custom: String = custom.iter().filter_map(|f| fs::read_to_string(f).ok()).collect();
+        write_atomic(&target.join("php.ini"), crate::config::php_ini(&self.root, &s, &series, &version) + &custom)?;
         Ok(link)
     }
 
@@ -394,6 +403,37 @@ mod tests {
         let path = format!(r"C:\nowhere;{}", dir.display());
         assert_eq!(first_php(&path), dir.to_str());
         assert_eq!(first_php(r"C:\nowhere;"), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn terminal_php_follows_the_active_version_and_custom_lines() {
+        // The & checks that cmd does not split the folder name.
+        let dir = std::env::temp_dir().join(format!("liberty-term&{}", std::process::id()));
+        let stack = Stack::open(dir.clone()).unwrap();
+        for version in ["8.5.1", "8.5.2"] {
+            let bin = stack.root.version_dir("php", version);
+            fs::create_dir_all(&bin).unwrap();
+            for exe in ["php.exe", "php-cgi.exe"] {
+                fs::write(bin.join(exe), version).unwrap();
+            }
+        }
+        // Only the saved switch: the real PATH is never touched.
+        stack.update(|s| s.php_in_path = true).unwrap();
+        let current = stack.root.bin().join("php").join("current");
+        let linked = || fs::read_to_string(current.join("php.exe")).unwrap();
+
+        stack.refresh_sites().unwrap();
+        assert_eq!(linked(), "8.5.2");
+
+        crate::config::ensure_custom(&stack.root, "php:8.5").unwrap();
+        fs::write(&crate::config::custom_files(&stack.root, "php:8.5")[0], "memory_limit=77M\n").unwrap();
+        stack.update(|s| s.php.entry("8.5".into()).or_default().version = "8.5.1".into()).unwrap();
+        stack.refresh_sites().unwrap();
+        assert_eq!(linked(), "8.5.1");
+        assert!(fs::read_to_string(current.join("php.ini")).unwrap().ends_with("memory_limit=77M\n"));
+
+        fs::remove_dir(&current).unwrap();
         fs::remove_dir_all(&dir).unwrap();
     }
 }
