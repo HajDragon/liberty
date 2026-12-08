@@ -7,7 +7,7 @@ use crate::{
     services::{Cmd, Launch, State, Supervisor},
     settings::{Settings, Site},
     sites::{self, SiteInfo},
-    util::{command, run, slashes, stamp, tail, text, unprotect, write_atomic, Root},
+    util::{command, port_free, run, slashes, stamp, tail, text, unprotect, write_atomic, Root},
 };
 use anyhow::{anyhow, bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -457,7 +457,7 @@ impl Stack {
 
     fn init_mysql(&self, id: &str, version: &str, ini: &Path) -> Result<()> {
         let data = config::data_dir(&self.root, id, version);
-        guard_downgrade(&data, version)?;
+        self.guard_version(id, &data, version)?;
         if fs::read_dir(&data).is_ok_and(|mut d| d.next().is_some()) {
             return Ok(());
         }
@@ -480,7 +480,7 @@ impl Stack {
 
     fn init_postgres(&self, version: &str, conf: &Path) -> Result<()> {
         let data = config::data_dir(&self.root, "postgres", version);
-        guard_downgrade(&data, version)?;
+        self.guard_version("postgres", &data, version)?;
         if !data.join("PG_VERSION").exists() {
             if fs::read_dir(&data).is_ok_and(|mut d| d.next().is_some()) {
                 bail!("{} is not empty and not a PostgreSQL data folder", data.display());
@@ -503,6 +503,30 @@ impl Stack {
             fs::read_to_string(&main)?.lines().filter(|l| !l.ends_with(PG_MARK)).map(str::to_string).collect();
         lines.push(format!("include = '{}' {PG_MARK}", slashes(conf).replace('\'', "''")));
         write_atomic(&main, lines.join("\n") + "\n")
+    }
+
+    /// Refuse a downgrade, and copy the data folder before a newer release first opens it.
+    fn guard_version(&self, id: &str, data: &Path, version: &str) -> Result<()> {
+        let marker = data.join("liberty-version");
+        let Ok(last) = fs::read_to_string(&marker) else {
+            return Ok(());
+        };
+        let last = last.trim();
+        if catalog::version_key(version) < catalog::version_key(last) {
+            bail!("this data was last used by version {last}; {version} is older and could damage it");
+        }
+        // A copy of a folder a server is writing to would be useless; the next start from stopped makes it.
+        let running = self.services.state(id).0 == State::Running || !port_free(self.settings().port(id));
+        if last == version || running {
+            return Ok(());
+        }
+        let name = format!("{id}-data-{last}-{}", stamp());
+        let (partial, copy) = (self.root.backups().join(format!("{name}.partial")), self.root.backups().join(&name));
+        if let Err(e) = copy_dir(data, &partial).and_then(|_| Ok(fs::rename(&partial, &copy)?)) {
+            let _ = fs::remove_dir_all(&partial);
+            return Err(e.context(format!("could not back up the data before moving it to {version}")));
+        }
+        write_atomic(&marker, version)
     }
 
     pub fn start(&self, id: &str) -> Result<()> {
@@ -902,17 +926,16 @@ impl Stack {
     }
 }
 
-/// A data folder written by a newer patch release must not be opened by an older one.
-fn guard_downgrade(data: &Path, version: &str) -> Result<()> {
-    let marker = data.join("liberty-version");
-    let Ok(last) = fs::read_to_string(&marker) else {
-        return Ok(());
-    };
-    if catalog::version_key(version) < catalog::version_key(last.trim()) {
-        bail!("this data was last used by version {}; {version} is older and could damage it", last.trim());
-    }
-    if last.trim() != version {
-        write_atomic(&marker, version)?;
+fn copy_dir(from: &Path, to: &Path) -> Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
     }
     Ok(())
 }
@@ -944,6 +967,35 @@ mod tests {
             assert!(stack.read_log(bad).is_err(), "{bad}");
             assert!(stack.laravel_log("shop", Some(bad)).is_err(), "{bad}");
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_newer_patch_release_gets_a_copy_of_the_data_first() {
+        let dir = std::env::temp_dir().join(format!("liberty-upgrade-{}", std::process::id()));
+        let stack = Stack::load(dir.clone()).unwrap();
+        stack.update(|s| s.mysql.port = 23306).unwrap();
+        let data = dir.join("data").join("mysql").join("8.4");
+        fs::create_dir_all(data.join("shop")).unwrap();
+        fs::write(data.join("shop").join("orders.ibd"), "rows").unwrap();
+        fs::write(data.join("liberty-version"), "8.4.2").unwrap();
+        fs::create_dir_all(stack.root.backups()).unwrap();
+        let copies = || fs::read_dir(stack.root.backups()).unwrap().flatten().map(|e| e.path()).collect::<Vec<_>>();
+
+        stack.guard_version("mysql", &data, "8.4.2").unwrap();
+        assert!(copies().is_empty());
+        assert!(stack.guard_version("mysql", &data, "8.4.1").is_err());
+        // Something is listening on the port, so the folder may be in use.
+        let busy = std::net::TcpListener::bind(("127.0.0.1", 23306)).unwrap();
+        stack.guard_version("mysql", &data, "8.4.3").unwrap();
+        assert!(copies().is_empty());
+        drop(busy);
+        stack.guard_version("mysql", &data, "8.4.3").unwrap();
+        let copies = copies();
+        assert_eq!(copies.len(), 1);
+        assert_eq!(fs::read_to_string(copies[0].join("shop").join("orders.ibd")).unwrap(), "rows");
+        assert_eq!(fs::read_to_string(copies[0].join("liberty-version")).unwrap(), "8.4.2");
+        assert_eq!(fs::read_to_string(data.join("liberty-version")).unwrap(), "8.4.3");
         fs::remove_dir_all(&dir).unwrap();
     }
 

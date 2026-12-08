@@ -1,5 +1,5 @@
 <script lang="ts">
-  export type Def = { name: string; kind: string; nullable: boolean; default: string; auto: boolean; primary: boolean };
+  export type Def = { name: string; kind: string; nullable: boolean; default: string; auto: boolean; primary: boolean; comment?: string; collation?: string; extra?: string };
 
   let { column = $bindable(), engine, keys = false }: { column: Def; engine: string; keys?: boolean } = $props();
 

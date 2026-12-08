@@ -788,3 +788,104 @@ class Nothing implements \Illuminate\Contracts\Queue\ShouldQueue {
     let _ = stack.stop_all();
     result.unwrap();
 }
+
+#[test]
+#[ignore]
+fn removing_php_and_adding_an_extension_file() {
+    let stack = open();
+    install(&stack, "php", "8.5.13");
+    stack.php_set_default("8.5").unwrap();
+    // A second patch release only has to look installed to be listed and removed.
+    let newer = stack.root.version_dir("php", "8.5.99");
+    fs::create_dir_all(&newer).unwrap();
+    fs::write(newer.join("php-cgi.exe"), "").unwrap();
+    stack.update(|s| s.php.entry("8.5".into()).or_default().version = "8.5.99".into()).unwrap();
+    assert_eq!(stack.version("php:8.5").as_deref(), Some("8.5.99"));
+    stack.php_remove("8.5.99").unwrap();
+    assert!(!newer.exists());
+    assert_eq!(stack.version("php:8.5").as_deref(), Some("8.5.13"));
+    assert!(stack.php_remove("8.5.99").is_err(), "already gone");
+
+    let ext = stack.root.version_dir("php", "8.5.13").join("ext");
+    let added = ext.join("php_mine.dll");
+    let _ = fs::remove_file(&added);
+    let own = root().join("php_mine-1.0-8.5-nts.dll");
+    fs::write(&own, "not a program").unwrap();
+    assert!(stack.add_extension("8.5", &own).is_err());
+    // A real extension under another name stands in for a downloaded build.
+    fs::copy(ext.join("php_shmop.dll"), &own).unwrap();
+    stack.set_extension("8.5", "shmop", false).ok();
+    assert_eq!(stack.add_extension("8.5", &own).unwrap(), "mine");
+    assert!(stack.add_extension("8.5", &own).is_err(), "already present");
+    assert!(stack.extensions("8.5").unwrap().iter().any(|e| e.name == "mine" && !e.enabled));
+    stack.set_extension("8.5", "mine", true).unwrap();
+    assert!(stack.extension_info("8.5", "shmop").unwrap().contains("shmop"), "PHP did not load the file");
+    stack.set_extension("8.5", "mine", false).unwrap();
+    fs::remove_file(added).unwrap();
+    fs::remove_file(own).unwrap();
+}
+
+#[test]
+#[ignore]
+fn a_patch_update_copies_the_data_and_a_package_can_be_removed() {
+    let stack = open();
+    install(&stack, "mysql", "8.4.13");
+    stack.update(|s| s.mysql.enabled = true).unwrap();
+    stack.start("mysql").unwrap();
+    stack.stop("mysql", false).unwrap();
+    // Pretend the data was last used by an older patch release.
+    let data = config::data_dir(&stack.root, "mysql", "8.4.13");
+    fs::write(data.join("liberty-version"), "8.4.1").unwrap();
+    let copies = || {
+        fs::read_dir(stack.root.backups())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("mysql-data-8.4.1-"))
+            .map(|e| e.path())
+            .collect::<Vec<_>>()
+    };
+    for old in copies() {
+        fs::remove_dir_all(old).unwrap();
+    }
+    stack.start("mysql").unwrap();
+    stack.stop("mysql", false).unwrap();
+    assert_eq!(fs::read_to_string(data.join("liberty-version")).unwrap(), "8.4.13");
+    let made = copies();
+    assert_eq!(made.len(), 1);
+    assert!(made[0].join("ibdata1").is_file());
+    fs::remove_dir_all(&made[0]).unwrap();
+
+    install(&stack, "nginx", "1.30.8");
+    catalog::uninstall(&stack.root, "nginx", "1.30.8").unwrap();
+    assert!(!catalog::installed(&stack.root, "nginx").iter().any(|v| v == "1.30.8"));
+}
+
+#[test]
+#[ignore]
+fn symfony_project_is_created_and_served() {
+    let stack = open();
+    install(&stack, "nginx", "1.30.8");
+    install(&stack, "php", "8.5.13");
+    stack.php_set_default("8.5").unwrap();
+    let dir = stack.root.www().join("api-app");
+    let _ = fs::remove_dir_all(&dir);
+    stack.create_project("api-app", "symfony").unwrap();
+    assert!(dir.join("public/index.php").is_file() && dir.join("bin/console").is_file());
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        stack.start("php:8.5").unwrap();
+        stack.start("nginx").unwrap();
+        let ca = liberty_core::certs::ca_cert_path(&stack.root).display().to_string();
+        let page = curl(&[
+            "--ssl-revoke-best-effort",
+            "--cacert",
+            &ca,
+            "--resolve",
+            "api-app.test:18443:127.0.0.1",
+            "https://api-app.test:18443/",
+        ]);
+        // A new skeleton has no routes, so this is Symfony's own welcome page.
+        assert!(page.contains("Symfony"), "{page}");
+    }));
+    let _ = stack.stop_all();
+    result.unwrap();
+}

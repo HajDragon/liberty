@@ -43,6 +43,16 @@ if the data matters. Not for SQLite: structure editing, and editing rows of a ta
 without a primary or unique key. Databases on other servers and of production projects are
 not opened.
 
+## Database servers
+
+- **Patch updates.** Before a newer patch release opens a server's data for the first time,
+  Liberty copies the data folder to `backups\<server>-data-<old version>-<time>`. If the copy
+  fails, the server does not start. Delete old copies yourself.
+- **CSV.** NULL is written as `\N`, and an empty field in a text column is imported as empty
+  text. In other columns an empty field means NULL, or the column default.
+- **Changing a MySQL or MariaDB column** keeps its comment, collation and `ON UPDATE` rule.
+  Generated columns are changed in the SQL tab. A MariaDB column's own `CHECK` is not kept.
+
 ## Command line and coding agents
 
 `liberty-cli.exe php`, `composer` and `artisan` use the PHP of the project folder you are

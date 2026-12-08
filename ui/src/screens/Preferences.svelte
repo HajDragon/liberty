@@ -87,7 +87,7 @@
 
   <section class="glass card">
     <h2>About</h2>
-    <p>Liberty 0.1.0, a local web development stack.</p>
+    <p>Liberty 0.1.1, a local web development stack.</p>
     <p class="muted small">Interface font: Libron by Nico Verbruggen, SIL Open Font License. Background photos from Pexels. Servers are downloaded from their own projects under their own licences.</p>
   </section>
 </div>

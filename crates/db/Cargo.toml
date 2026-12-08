@@ -1,17 +1,19 @@
 [package]
 name = "liberty-db"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
 [dependencies]
 anyhow = "1.0.105"
 csv = "1.4.0"
+futures-util = "0.3"
 mysql = "28.0.4"
-postgres = "0.19.15"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
+tokio = { version = "1", features = ["rt", "net", "time"] }
+tokio-postgres = "0.7.19"
 
 [dev-dependencies]
 liberty-core = { path = "../core" }

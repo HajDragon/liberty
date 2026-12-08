@@ -167,6 +167,9 @@ fn exercise(stack: &Stack, engine: &str, port: u16) {
     db.query("DELETE FROM people", 1).unwrap();
     assert_eq!(db.import_csv(schema, "people", &csv).unwrap(), 2);
     assert_eq!(db.count(schema, "people", &[]).unwrap(), 2);
+    // alice's note is NULL and the other is empty text; both survive the round trip.
+    let notes = db.query("SELECT note FROM people ORDER BY name", 10).unwrap().remove(0).rows;
+    assert_eq!(notes, [[Some(String::new())], [None]], "{engine} CSV");
     fs::remove_file(&csv).unwrap();
 
     let backup = stack.backup(engine, database).unwrap_or_else(|e| panic!("{e:#}"));
@@ -175,6 +178,46 @@ fn exercise(stack: &Stack, engine: &str, port: u16) {
     stack.restore(engine, database, &backup).unwrap_or_else(|e| panic!("{e:#}"));
     assert_eq!(db.count(schema, "people", &[]).unwrap(), 2, "{engine} restore");
     fs::remove_file(&backup).unwrap();
+
+    // Rows past the cap are dropped as they arrive.
+    if pg {
+        let big = db.query("SELECT generate_series(1, 2000000)", 5).unwrap().remove(0);
+        assert_eq!((big.rows.len(), big.truncated, big.affected), (5, true, 2_000_000));
+    } else {
+        // CHANGE rewrites the column; what the form does not show must survive it.
+        db.query(
+            "CREATE TABLE stamps (id int primary key, code varchar(9) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin              COMMENT 'it''s a code', at timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3))",
+            1,
+        )
+        .unwrap();
+        for old in db.table(schema, "stamps").unwrap().columns.into_iter().filter(|c| c.name != "id") {
+            let default = old.default.clone().unwrap_or_default();
+            let form =
+                json!({"name":format!("{}2", old.name),"kind":old.kind,"nullable":old.nullable,"default":default});
+            let mut from = form.clone();
+            from["name"] = json!(old.name);
+            from["comment"] = json!(old.comment);
+            from["collation"] = json!(old.collation);
+            from["extra"] = json!(old.extra);
+            run(
+                &mut db,
+                engine,
+                json!({"action":"change_column","schema":schema,"name":"stamps","from":from,"column":form}),
+            );
+        }
+        let after = db.table(schema, "stamps").unwrap().columns;
+        assert_eq!(
+            (after[1].comment.as_str(), after[1].collation.as_str()),
+            ("it's a code", "utf8mb4_bin"),
+            "{engine}"
+        );
+        assert!(
+            after[2].extra.to_lowercase().contains("on update current_timestamp(3)"),
+            "{engine}: {}",
+            after[2].extra
+        );
+        db.query("DROP TABLE stamps", 1).unwrap();
+    }
 
     // A long statement can be cancelled from another thread.
     let canceller = db.canceller();

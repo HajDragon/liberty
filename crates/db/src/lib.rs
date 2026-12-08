@@ -8,9 +8,11 @@ pub use ddl::{statements, Action, ColumnDef};
 pub use edit::Change;
 
 use anyhow::{anyhow, bail, Context, Result};
+use futures_util::TryStreamExt;
 use mysql::prelude::Queryable;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
+use tokio_postgres::SimpleQueryMessage;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Dialect {
@@ -90,6 +92,8 @@ pub struct Column {
     pub default: Option<String>,
     pub extra: String,
     pub comment: String,
+    /// MySQL and MariaDB text columns only.
+    pub collation: String,
     /// Shown but not editable (binary data).
     pub binary: bool,
 }
@@ -152,14 +156,24 @@ pub struct Variable {
 
 pub enum Conn {
     My(mysql::Conn, Target),
-    Pg(Box<postgres::Client>),
+    Pg(Box<Pg>),
     Lite(rusqlite::Connection),
+}
+
+/// tokio-postgres with its own runtime: the blocking `postgres` crate cannot stream a simple query.
+pub struct Pg {
+    pub(crate) runtime: tokio::runtime::Runtime,
+    pub(crate) client: tokio_postgres::Client,
+}
+
+fn pg_runtime() -> Result<tokio::runtime::Runtime> {
+    Ok(tokio::runtime::Builder::new_current_thread().enable_all().build()?)
 }
 
 /// Interrupts a running statement from another thread.
 pub enum Canceller {
     My(Target, u32),
-    Pg(postgres::CancelToken),
+    Pg(tokio_postgres::CancelToken),
     Lite(rusqlite::InterruptHandle),
 }
 
@@ -170,14 +184,14 @@ impl Canceller {
                 let mut other = Conn::open(target)?;
                 other.query(&format!("KILL QUERY {id}"), 1)?;
             }
-            Canceller::Pg(token) => token.cancel_query(postgres::NoTls)?,
+            Canceller::Pg(token) => pg_runtime()?.block_on(token.cancel_query(tokio_postgres::NoTls))?,
             Canceller::Lite(handle) => handle.interrupt(),
         }
         Ok(())
     }
 }
 
-fn pg_error(e: postgres::Error) -> anyhow::Error {
+fn pg_error(e: tokio_postgres::Error) -> anyhow::Error {
     match e.as_db_error() {
         Some(db) => {
             let mut text = db.message().to_string();
@@ -218,6 +232,32 @@ fn is_binary(kind: &str) -> bool {
     ["blob", "binary", "bytea", "bit(", "geometry", "point", "polygon", "linestring"].iter().any(|t| k.contains(t))
 }
 
+fn is_text(kind: &str) -> bool {
+    let k = kind.to_ascii_lowercase();
+    k.contains("char") || k.contains("text")
+}
+
+/// `\N` after any extra backslashes: the CSV spelling of NULL and of text that looks like it.
+fn null_like(v: &str) -> bool {
+    v.strip_suffix('N').is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b == b'\\'))
+}
+
+fn csv_field(v: Option<&str>) -> std::borrow::Cow<'_, str> {
+    match v {
+        None => r"\N".into(),
+        Some(s) if null_like(s) => format!("\\{s}").into(),
+        Some(s) => s.into(),
+    }
+}
+
+fn csv_value(field: &str) -> Option<String> {
+    match field {
+        r"\N" => None,
+        s if null_like(s) => Some(s[1..].to_string()),
+        s => Some(s.to_string()),
+    }
+}
+
 fn text(row: &[Option<String>], i: usize) -> String {
     row.get(i).cloned().flatten().unwrap_or_default()
 }
@@ -230,7 +270,7 @@ impl Conn {
         }
         if Dialect::of(&target.engine) == Dialect::Postgres {
             let database = if target.database.is_empty() { "postgres" } else { &target.database };
-            let mut config = postgres::Config::new();
+            let mut config = tokio_postgres::Config::new();
             config
                 .host("127.0.0.1")
                 .port(target.port)
@@ -241,9 +281,12 @@ impl Conn {
             if !target.password.is_empty() {
                 config.password(&target.password);
             }
-            let mut client = config.connect(postgres::NoTls).map_err(pg_error)?;
-            client.batch_execute("SET standard_conforming_strings = on").map_err(pg_error)?;
-            return Ok(Conn::Pg(Box::new(client)));
+            let runtime = pg_runtime()?;
+            let (client, connection) = runtime.block_on(config.connect(tokio_postgres::NoTls)).map_err(pg_error)?;
+            // Runs whenever a request below is waiting; its errors reach that request.
+            runtime.spawn(connection);
+            runtime.block_on(client.batch_execute("SET standard_conforming_strings = on")).map_err(pg_error)?;
+            return Ok(Conn::Pg(Box::new(Pg { runtime, client })));
         }
         let mut options = mysql::OptsBuilder::new()
             .ip_or_hostname(Some("127.0.0.1"))
@@ -276,7 +319,7 @@ impl Conn {
     pub fn canceller(&self) -> Canceller {
         match self {
             Conn::My(c, target) => Canceller::My(target.clone(), c.connection_id()),
-            Conn::Pg(c) => Canceller::Pg(c.cancel_token()),
+            Conn::Pg(c) => Canceller::Pg(c.client.cancel_token()),
             Conn::Lite(c) => Canceller::Lite(c.get_interrupt_handle()),
         }
     }
@@ -305,30 +348,31 @@ impl Conn {
                     grids.push(grid);
                 }
             }
-            Conn::Pg(client) => {
-                // shortcut: the driver buffers the whole result before the cap applies,
-                // switch to a portal if very large ad-hoc results become a problem.
+            Conn::Pg(pg) => pg.runtime.block_on(async {
+                // Streamed, so rows past the cap are read and dropped instead of held.
+                let mut messages = std::pin::pin!(pg.client.simple_query_raw(sql).await.map_err(pg_error)?);
                 let mut grid = Grid::default();
-                for message in client.simple_query(sql).map_err(pg_error)? {
+                while let Some(message) = messages.try_next().await.map_err(pg_error)? {
                     match message {
-                        postgres::SimpleQueryMessage::RowDescription(cols) => {
+                        SimpleQueryMessage::RowDescription(cols) => {
                             grid.columns = cols.iter().map(|c| c.name().to_string()).collect();
                         }
-                        postgres::SimpleQueryMessage::Row(row) => {
+                        SimpleQueryMessage::Row(row) => {
                             if grid.rows.len() < cap {
                                 grid.rows.push((0..row.len()).map(|i| row.get(i).map(str::to_string)).collect());
                             } else {
                                 grid.truncated = true;
                             }
                         }
-                        postgres::SimpleQueryMessage::CommandComplete(n) => {
+                        SimpleQueryMessage::CommandComplete(n) => {
                             grid.affected = n;
                             grids.push(std::mem::take(&mut grid));
                         }
                         _ => {}
                     }
                 }
-            }
+                anyhow::Ok(())
+            })?,
             Conn::Lite(_) => {}
         }
         if let Conn::Lite(conn) = self {
@@ -395,7 +439,7 @@ impl Conn {
         let reg = format!("{}::regclass", d.literal(&d.table(schema, name)));
         let columns_sql = match d {
             Dialect::MySql => format!(
-                "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE = 'YES', COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT \
+                "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE = 'YES', COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT, COLLATION_NAME \
                  FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = {s} AND TABLE_NAME = {n} ORDER BY ORDINAL_POSITION"
             ),
             Dialect::Postgres => format!(
@@ -418,6 +462,7 @@ impl Conn {
                 default: r.get(3).cloned().flatten(),
                 extra: text(r, 4),
                 comment: text(r, 5),
+                collation: text(r, 6),
             })
             .collect();
         if columns.is_empty() {
@@ -700,8 +745,7 @@ impl Conn {
         let mut writer = csv::Writer::from_path(path)?;
         writer.write_record(&grid.columns)?;
         for row in &grid.rows {
-            // shortcut: NULL and empty text both export as an empty field.
-            writer.write_record(row.iter().map(|v| v.as_deref().unwrap_or("")))?;
+            writer.write_record(row.iter().map(|v| csv_field(v.as_deref()).into_owned()))?;
         }
         writer.flush()?;
         Ok(grid.rows.len())
@@ -719,16 +763,29 @@ impl Conn {
         for record in reader.records() {
             let record = record?;
             changes.push(Change::insert(headers.iter().zip(record.iter()).filter_map(|(h, v)| {
-                // An empty field means NULL where allowed, else the column default.
-                if v.is_empty() {
-                    let column = meta.columns.iter().find(|c| &c.name == h)?;
+                let column = meta.columns.iter().find(|c| &c.name == h)?;
+                // An empty field is empty text in a text column; elsewhere NULL where allowed, else the default.
+                if v.is_empty() && !is_text(&column.kind) {
                     return column.nullable.then(|| (h.clone(), None));
                 }
-                Some((h.clone(), Some(v.to_string())))
+                Some((h.clone(), csv_value(v)))
             })));
         }
         let count = changes.len();
         self.apply(schema, name, &changes)?;
         Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn csv_keeps_null_empty_and_a_literal_backslash_n_apart() {
+        for value in [None, Some(""), Some("N"), Some(r"\N"), Some(r"\\N"), Some(r"a\N")] {
+            assert_eq!(csv_value(&csv_field(value)).as_deref(), value, "{value:?}");
+        }
+        assert_eq!(csv_field(None), r"\N");
     }
 }

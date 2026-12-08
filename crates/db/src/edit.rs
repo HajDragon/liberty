@@ -165,18 +165,18 @@ impl Conn {
                 }
                 tx.commit()?;
             }
-            Conn::Pg(client) => {
-                let mut tx = client.transaction().map_err(pg_error)?;
+            Conn::Pg(pg) => pg.runtime.block_on(async {
+                let tx = pg.client.transaction().await.map_err(pg_error)?;
                 for s in &statements {
-                    let params: Vec<&(dyn postgres::types::ToSql + Sync)> =
-                        s.params.iter().map(|p| p as &(dyn postgres::types::ToSql + Sync)).collect();
-                    let affected = tx.execute(s.sql.as_str(), &params).map_err(pg_error)?;
+                    let params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
+                        s.params.iter().map(|p| p as &(dyn tokio_postgres::types::ToSql + Sync)).collect();
+                    let affected = tx.execute(s.sql.as_str(), &params).await.map_err(pg_error)?;
                     if affected != 1 {
                         return Err(wrong(affected, &s.sql));
                     }
                 }
-                tx.commit().map_err(pg_error)?;
-            }
+                tx.commit().await.map_err(pg_error)
+            })?,
             Conn::Lite(conn) => {
                 // Take the write lock up front instead of failing halfway while the app writes.
                 let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -205,6 +205,7 @@ mod tests {
             default: None,
             extra: String::new(),
             comment: String::new(),
+            collation: String::new(),
             binary: false,
         }
     }
