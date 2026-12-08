@@ -102,6 +102,7 @@
 | Firefox 或 Zen 仍然警告 | 它们使用自己的证书列表：请在其证书设置中导入 Liberty 文件夹里的 `certs\liberty-ca.crt`，不要直接忽略警告 |
 | “port 80 is already used by …” | 端口被其他程序占用（IIS、XAMPP、Laragon、Herd 或另一个 MySQL）。停止该程序，或在 **Servers** 中修改端口 |
 | 502 Bad Gateway | PHP 未运行：点击 **Start all**。详情见 **Logs** |
+| 终端运行的是另一个 PHP | Windows 系统 PATH 中的 PHP 优先于 Liberty 的 PHP。请将其从系统 PATH 中移除，然后打开新终端 |
 | 使用严格安全响应头时，Vite 运行中页面空白 | 在 `vite.config.js` 的 `server` 下添加 `host: 'localhost'`，并在响应头中放行 |
 
 <a name="known-limits"></a>
@@ -110,7 +111,7 @@
 
 - 仅支持 Windows。没有安装程序，也没有自动更新。
 - 尚未测试：将 PHP 加入 PATH、托盘菜单。
-- Liberty 只能下载 Xdebug 和 Redis 这两个扩展。
+- Liberty 只能下载 Xdebug 和 Redis 这两个扩展，PHP 8.6 暂时还没有可下载的版本。
 
 ## 从源码构建
 

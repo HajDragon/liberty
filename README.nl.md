@@ -114,6 +114,7 @@ eerst wat je wilt bewaren.**
 | Firefox of Zen waarschuwt nog steeds | Die hebben een eigen lijst: importeer `certs\liberty-ca.crt` uit de map van Liberty in hun certificaatinstellingen, in plaats van de waarschuwing te accepteren |
 | "port 80 is already used by …" | Een ander programma (IIS, XAMPP, Laragon, Herd, een andere MySQL) gebruikt de poort. Stop het, of wijzig de poort onder **Servers** |
 | 502 Bad Gateway | PHP staat uit: **Start all**. Details staan onder **Logs** |
+| Een terminal gebruikt een andere PHP | Een PHP in het systeem-PATH van Windows gaat vóór die van Liberty. Haal hem daar weg en open een nieuwe terminal |
 | Lege pagina terwijl Vite draait, bij strenge beveiligingsheaders | Voeg `host: 'localhost'` toe onder `server` in `vite.config.js` en sta dit toe in je headers |
 
 <a name="known-limits"></a>
@@ -122,7 +123,7 @@ eerst wat je wilt bewaren.**
 
 - Alleen Windows. Geen installatieprogramma en geen automatische updates.
 - Nog niet getest: PHP aan PATH toevoegen en het menu in het systeemvak.
-- Xdebug en de Redis-extensie zijn de enige extensies die Liberty kan downloaden.
+- Xdebug en de Redis-extensie zijn de enige extensies die Liberty kan downloaden, en voor PHP 8.6 is er nog geen download.
 
 ## Zelf bouwen
 
