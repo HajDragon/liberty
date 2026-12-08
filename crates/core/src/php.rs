@@ -65,6 +65,18 @@ fn first_php(path: &str) -> Option<&str> {
     path.split(';').map(str::trim).find(|dir| !dir.is_empty() && Path::new(dir).join("php.exe").is_file())
 }
 
+/// Put `dir` first on, or take it off, the Path value under this key of the current user.
+/// Read and written unexpanded, so entries such as %USERPROFILE%\bin stay as they are.
+fn path_script(key: &str, dir: &str, on: bool) -> String {
+    let dir = dir.replace('\'', "''");
+    format!(
+        "$k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('{key}'); \
+         $p = @($k.GetValue('Path', '', 'DoNotExpandEnvironmentNames') -split ';' | Where-Object {{ $_ -and $_ -ne '{dir}' }}); \
+         {} $k.SetValue('Path', ($p -join ';'), 'ExpandString'); $k.Close()",
+        if on { format!("$p = @('{dir}') + $p;") } else { String::new() }
+    )
+}
+
 #[derive(Serialize)]
 pub struct PhpVersion {
     pub series: String,
@@ -125,6 +137,10 @@ impl Stack {
         }
         self.stop(&format!("php:{series}"), false)?;
         catalog::uninstall(&self.root, "php", version)?;
+        // The terminal link may have pointed at the folder that just went away.
+        if self.settings().php_in_path && !self.php_versions().is_empty() {
+            self.link_current_php()?;
+        }
         self.refresh_sites()
     }
 
@@ -299,12 +315,9 @@ impl Stack {
     /// Returns a warning when another PHP would still be found first.
     pub fn php_in_terminal(&self, on: bool) -> Result<Option<String>> {
         let link = if on { self.link_current_php()? } else { self.root.bin().join("php").join("current") };
-        let dir = link.to_string_lossy().replace('\'', "''");
-        let script = format!(
-            "$p = @([Environment]::GetEnvironmentVariable('Path','User') -split ';' | Where-Object {{ $_ -and $_ -ne '{dir}' }}); \
-             {} [Environment]::SetEnvironmentVariable('Path', ($p -join ';'), 'User')",
-            if on { format!("$p = @('{dir}') + $p;") } else { String::new() }
-        );
+        // Clearing a variable that does not exist tells open programs to re-read the environment.
+        let script = path_script("Environment", &link.to_string_lossy(), on)
+            + "; [Environment]::SetEnvironmentVariable('LIBERTY_PATH_CHANGED', $null, 'User')";
         run(command("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]))?;
         self.update(|s| s.php_in_path = on)?;
         if !on {
@@ -341,6 +354,36 @@ mod tests {
     fn reads_extension_lines_but_not_comments() {
         let ini = "; extension=off\nextension = curl\nzend_extension=\"C:/x/php_xdebug.dll\"\nmemory_limit=1G\n";
         assert_eq!(ini_extensions(ini), ["curl", "xdebug"]);
+    }
+
+    #[test]
+    fn path_edits_keep_unexpanded_entries() {
+        // A key of its own: the real user PATH is never touched by the tests.
+        let key = format!(r"Software\LibertyTest-{}", std::process::id());
+        let powershell = |script: &str| {
+            run(command("powershell").args(["-NoProfile", "-NonInteractive", "-Command", script])).unwrap()
+        };
+        let read = || {
+            powershell(&format!(
+                "$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('{key}'); \
+                 $k.GetValue('Path', '', 'DoNotExpandEnvironmentNames'); $k.GetValueKind('Path')"
+            ))
+        };
+        let lines = || read().lines().map(|l| l.trim().to_string()).collect::<Vec<_>>();
+        let original = r"%USERPROFILE%\bin;C:\tools";
+        powershell(&format!(
+            "$k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('{key}'); \
+             $k.SetValue('Path', '{original}', 'ExpandString')"
+        ));
+        let dir = r"C:\it's here\php";
+        powershell(&path_script(&key, dir, true));
+        powershell(&path_script(&key, dir, true));
+        let added = lines();
+        powershell(&path_script(&key, dir, false));
+        let removed = lines();
+        powershell(&format!("[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey('{key}')"));
+        assert_eq!(added, [format!("{dir};{original}"), "ExpandString".to_string()]);
+        assert_eq!(removed, [original, "ExpandString"]);
     }
 
     #[test]

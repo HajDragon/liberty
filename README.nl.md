@@ -13,7 +13,7 @@
   </picture>
 </p>
 
-> **Vroege versie (0.1.0).** Geschikt voor dagelijks ontwikkelen met Laravel en PHP, maar lees
+> **Vroege versie (0.1.1).** Geschikt voor dagelijks ontwikkelen met Laravel en PHP, maar lees
 > eerst de [bekende beperkingen](#known-limits) voordat je erop vertrouwt voor gegevens die je
 > niet kwijt mag raken. De app zelf is in het Engels; daarom staan knoppen hieronder in het Engels.
 
@@ -121,13 +121,7 @@ eerst wat je wilt bewaren.**
 ## Bekende beperkingen
 
 - Alleen Windows. Geen installatieprogramma en geen automatische updates.
-- Nog niet getest: PHP aan PATH toevoegen, het menu in het systeemvak, Symfony-projecten,
-  pakketten verwijderen en een eigen extensiebestand toevoegen.
-- Geen automatische back-up voordat een database naar een nieuwere patchversie gaat. Gebruik
-  **Backup**.
-- Een MySQL-kolom bewerken verwijdert het commentaar en de `ON UPDATE`-regel.
-- CSV-export schrijft NULL en lege tekst op dezelfde manier.
-- PostgreSQL laadt het hele queryresultaat voordat de eerste 10.000 rijen worden getoond.
+- Nog niet getest: PHP aan PATH toevoegen en het menu in het systeemvak.
 - Xdebug en de Redis-extensie zijn de enige extensies die Liberty kan downloaden.
 
 ## Zelf bouwen

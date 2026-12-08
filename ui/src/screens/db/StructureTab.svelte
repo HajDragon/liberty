@@ -37,6 +37,7 @@
   const toDef = (c: Column): Def => ({
     name: c.name, kind: c.kind, nullable: c.nullable, default: c.default ?? '',
     auto: c.extra.includes('auto_increment') || c.extra === 'identity', primary: false,
+    comment: c.comment, collation: c.collation, extra: c.extra,
   });
 
   // MariaDB reports defaults as SQL; MySQL reports the bare text, which needs quoting.
@@ -178,7 +179,7 @@
   <Modal title={column.from ? `Change ${column.from.name}` : 'Add column'} wide onclose={() => (column = null)}>
     <form class="col" onsubmit={saveColumn}>
       <ColumnFields bind:column={column.def} engine={ctx.engine} keys={!column.from} />
-      <p class="muted small">The default is written as SQL: 0, 'text' or CURRENT_TIMESTAMP.{#if column.from && ctx.engine !== 'postgres'} Changing a column rewrites its definition; a comment or ON UPDATE rule is not carried over.{/if}</p>
+      <p class="muted small">The default is written as SQL: 0, 'text' or CURRENT_TIMESTAMP.{#if column.from && ctx.engine !== 'postgres'} Changing a column rewrites its definition; its comment and ON UPDATE rule are kept.{/if}</p>
       <div class="row" style="justify-content:flex-end"><button class="primary">Show SQL</button></div>
     </form>
   </Modal>

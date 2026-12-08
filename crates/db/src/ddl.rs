@@ -14,6 +14,10 @@ pub struct ColumnDef {
     pub default: String,
     pub auto: bool,
     pub primary: bool,
+    // What the server reports about an existing MySQL column; CHANGE would drop it unless repeated.
+    pub comment: String,
+    pub collation: String,
+    pub extra: String,
 }
 
 #[derive(Deserialize, Debug)]
@@ -135,6 +139,12 @@ fn column_sql(d: Dialect, c: &ColumnDef) -> Result<String> {
     plain(&c.kind, "the type")?;
     plain(&c.default, "the default")?;
     let mut out = format!("{} {}", d.ident(&c.name), c.kind);
+    if d == Dialect::MySql && !c.collation.is_empty() {
+        if !c.collation.chars().all(|x| x.is_ascii_alphanumeric() || x == '_') {
+            bail!("unknown collation");
+        }
+        out += &format!(" COLLATE {}", c.collation);
+    }
     out += if c.nullable && !c.primary { " NULL" } else { " NOT NULL" };
     if c.auto {
         out += match d {
@@ -143,6 +153,35 @@ fn column_sql(d: Dialect, c: &ColumnDef) -> Result<String> {
         };
     } else if !c.default.trim().is_empty() {
         out += &format!(" DEFAULT {}", c.default);
+    }
+    if d == Dialect::MySql {
+        let extra = c.extra.to_ascii_lowercase();
+        if let Some(value) = extra.split_once("on update ").and_then(|(_, rest)| rest.split_whitespace().next()) {
+            plain(value, "the ON UPDATE rule")?;
+            out += &format!(" ON UPDATE {value}");
+        }
+        if extra.split_whitespace().any(|word| word == "invisible") {
+            out += " INVISIBLE";
+        }
+        if !c.comment.is_empty() {
+            out += &format!(" COMMENT {}", d.literal(&c.comment));
+        }
+    }
+    Ok(out)
+}
+
+/// The column as CHANGE has to spell it out to keep what the form does not show.
+fn mysql_changed(from: &ColumnDef, column: &ColumnDef) -> Result<ColumnDef> {
+    let extra = from.extra.to_ascii_lowercase();
+    if extra.contains("virtual generated") || extra.contains("stored generated") {
+        bail!("{} is a generated column; change it in the SQL tab so its expression is kept", from.name);
+    }
+    let kind = column.kind.to_ascii_lowercase();
+    let mut out = ColumnDef { comment: from.comment.clone(), extra: from.extra.clone(), ..column.clone() };
+    // A new type may not accept the old collation or ON UPDATE rule.
+    out.collation = if from.kind == column.kind { from.collation.clone() } else { String::new() };
+    if !kind.starts_with("timestamp") && !kind.starts_with("datetime") {
+        out.extra = if extra.contains("invisible") { "invisible".into() } else { String::new() };
     }
     Ok(out)
 }
@@ -217,11 +256,11 @@ pub fn statements(d: Dialect, action: &Action) -> Result<Vec<String>> {
         ChangeColumn { schema, name, from, column } => {
             let table = d.table(schema, name);
             match d {
-                // shortcut: CHANGE rewrites the whole definition; comments and ON UPDATE are not carried over.
+                // shortcut: CHANGE rewrites the whole definition; MariaDB column CHECKs and SRIDs are not carried over.
                 MySql => vec![format!(
                     "ALTER TABLE {table} CHANGE COLUMN {} {}",
                     d.ident(&from.name),
-                    column_sql(d, column)?
+                    column_sql(d, &mysql_changed(from, column)?)?
                 )],
                 Postgres | Sqlite => {
                     named(&column.name)?;
@@ -352,6 +391,31 @@ mod tests {
             column: ColumnDef { name: "c".into(), kind: "int; DROP TABLE t".into(), ..ColumnDef::default() },
         };
         assert!(statements(Dialect::Postgres, &bad).is_err());
+    }
+
+    #[test]
+    fn mysql_change_keeps_what_the_form_does_not_show() {
+        let from = ColumnDef {
+            name: "at".into(),
+            kind: "timestamp".into(),
+            default: "CURRENT_TIMESTAMP".into(),
+            comment: "last 'seen'".into(),
+            extra: "DEFAULT_GENERATED on update CURRENT_TIMESTAMP".into(),
+            ..ColumnDef::default()
+        };
+        let form = ColumnDef { comment: String::new(), extra: String::new(), name: "seen".into(), ..from.clone() };
+        let change = |from: ColumnDef, column: ColumnDef| {
+            statements(Dialect::MySql, &Action::ChangeColumn { schema: "s".into(), name: "t".into(), from, column })
+        };
+        assert_eq!(
+            change(from.clone(), form.clone()).unwrap()[0],
+            "ALTER TABLE `s`.`t` CHANGE COLUMN `at` `seen` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP \
+             ON UPDATE current_timestamp COMMENT 'last \\'seen\\''"
+        );
+        let retyped = ColumnDef { kind: "int".into(), default: String::new(), ..form.clone() };
+        assert!(!change(from.clone(), retyped).unwrap()[0].contains("ON UPDATE"));
+        let generated = ColumnDef { extra: "VIRTUAL GENERATED".into(), ..from };
+        assert!(change(generated, form).is_err());
     }
 
     #[test]

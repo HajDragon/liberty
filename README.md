@@ -13,7 +13,7 @@
   </picture>
 </p>
 
-> **Early version (0.1.0).** It works for daily Laravel and PHP development, but read
+> **Early version (0.1.1).** It works for daily Laravel and PHP development, but read
 > [Known limits](#known-limits) before relying on it for data you cannot lose.
 
 ## What you get
@@ -117,12 +117,7 @@ to keep first.**
 ## Known limits
 
 - Windows only. No installer and no automatic updates.
-- Not yet tested: adding PHP to PATH, the tray menu, Symfony projects, removing packages
-  and adding your own extension file.
-- No automatic backup before a database moves to a newer patch release. Use **Backup**.
-- Editing a MySQL column drops its comment and `ON UPDATE` rule.
-- CSV export writes NULL and empty text the same way.
-- PostgreSQL loads a whole query result before showing the first 10,000 rows.
+- Not yet tested: adding PHP to PATH and the tray menu.
 - Xdebug and the Redis extension are the only extensions Liberty can download.
 
 ## Build from source
