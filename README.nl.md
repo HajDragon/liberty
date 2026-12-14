@@ -13,7 +13,7 @@
   </picture>
 </p>
 
-> **Vroege versie (0.1.1).** Geschikt voor dagelijks ontwikkelen met Laravel en PHP, maar lees
+> **Vroege versie (0.1.2).** Geschikt voor dagelijks ontwikkelen met Laravel en PHP, maar lees
 > eerst de [bekende beperkingen](#known-limits) voordat je erop vertrouwt voor gegevens die je
 > niet kwijt mag raken. De app zelf is in het Engels; daarom staan knoppen hieronder in het Engels.
 
