@@ -13,7 +13,7 @@
   </picture>
 </p>
 
-> **Early version (0.1.1).** It works for daily Laravel and PHP development, but read
+> **Early version (0.1.2).** It works for daily Laravel and PHP development, but read
 > [Known limits](#known-limits) before relying on it for data you cannot lose.
 
 ## What you get
