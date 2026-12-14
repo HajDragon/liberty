@@ -7,6 +7,7 @@ use crate::{
     util::{slashes, write_atomic, Root},
 };
 use anyhow::{bail, Context, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
     collections::BTreeMap,
     fs,
@@ -127,6 +128,21 @@ pub fn php_upstream(series: &str) -> String {
 
 const ZEND: [&str; 2] = ["opcache", "xdebug"];
 
+/// Mozilla's trusted root certificates as a PEM file.
+fn ca_bundle() -> String {
+    let mut out = String::new();
+    for cert in webpki_root_certs::TLS_SERVER_ROOT_CERTS {
+        let encoded = STANDARD.encode(cert);
+        out += "-----BEGIN CERTIFICATE-----\n";
+        for line in encoded.as_bytes().chunks(64) {
+            out.extend(line.iter().map(|&b| b as char));
+            out.push('\n');
+        }
+        out += "-----END CERTIFICATE-----\n";
+    }
+    out
+}
+
 pub fn php_ini(root: &Root, s: &Settings, series: &str, version: &str) -> String {
     let php = s.php.get(series).cloned().unwrap_or_default();
     let dir = root.version_dir("php", version);
@@ -152,8 +168,14 @@ pub fn php_ini(root: &Root, s: &Settings, series: &str, version: &str) -> String
     }
     out += &format!("error_log=\"{}\"\n", slashes(&root.logs().join(format!("php-{series}.log"))));
     out += "cgi.fix_pathinfo=0\n";
-    let ca = dir.join("extras/ssl/cacert.pem");
-    if ca.exists() {
+    // The Windows PHP downloads ship no CA bundle, and HTTPS calls fail without one.
+    let mut ca = dir.join("extras/ssl/cacert.pem");
+    let mut usable = ca.exists();
+    if !usable {
+        ca = root.generated().join("cacert.pem");
+        usable = write_atomic(&ca, ca_bundle()).is_ok();
+    }
+    if usable {
         out += &format!("curl.cainfo=\"{}\"\nopenssl.cafile=\"{}\"\n", slashes(&ca), slashes(&ca));
     }
     if s.mailpit.enabled {
@@ -385,6 +407,31 @@ mod tests {
         let pg = postgres_conf(&root, &s);
         assert!(pg.contains("listen_addresses = '127.0.0.1'"));
         assert!(pg.trim_end().ends_with("postgres.conf'"));
+    }
+
+    #[test]
+    fn php_gets_a_ca_bundle() {
+        let root = Root(std::env::temp_dir().join(format!("liberty-ca-{}", std::process::id())));
+        let _ = fs::remove_dir_all(&root.0);
+        let ini = || php_ini(&root, &Settings::default(), "8.5", "8.5.13");
+        let expect = |path: PathBuf| {
+            let path = slashes(&path);
+            format!("curl.cainfo=\"{path}\"\nopenssl.cafile=\"{path}\"\n")
+        };
+        // The Windows PHP downloads ship no bundle, so Liberty writes its own.
+        let own = root.generated().join("cacert.pem");
+        let text = ini();
+        assert!(text.contains(&expect(own.clone())), "{text}");
+        let pem = fs::read_to_string(&own).unwrap();
+        assert!(pem.starts_with("-----BEGIN CERTIFICATE-----\n") && pem.ends_with("-----END CERTIFICATE-----\n"));
+        assert!(pem.matches("BEGIN CERTIFICATE").count() > 100);
+        assert!(pem.lines().all(|line| line.len() <= 64));
+        // One added to the PHP folder by hand still wins.
+        let added = root.version_dir("php", "8.5.13").join("extras/ssl/cacert.pem");
+        fs::create_dir_all(added.parent().unwrap()).unwrap();
+        fs::write(&added, "x").unwrap();
+        assert!(ini().contains(&expect(added)));
+        let _ = fs::remove_dir_all(&root.0);
     }
 
     #[test]
