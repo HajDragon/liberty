@@ -1006,3 +1006,41 @@ fn laravel_rust_and_go_are_created_served_and_managed() {
     let _ = stack.stop_all();
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+#[test]
+#[ignore]
+fn laravel_new_answers_are_followed() {
+    let stack = open();
+    install(&stack, "nginx", "1.30.8");
+    install(&stack, "php", "8.5.13");
+    stack.php_set_default("8.5").unwrap();
+    let cases = [
+        ("kit-default", r#"{}"#),
+        ("kit-react", r#"{"frontend":"react","starterKit":true,"teams":true}"#),
+        ("kit-livewire", r#"{"frontend":"livewire","phpunit":true,"noBoost":true}"#),
+    ];
+    for (name, answers) in cases {
+        let dir = stack.root.www().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        let starter = serde_json::from_str(answers).unwrap();
+        stack.create_project_with(name, "laravel-php", &starter).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+        let read = |file: &str| fs::read_to_string(dir.join(file)).unwrap_or_default();
+        let composer = read("composer.json");
+        let pest = !answers.contains("phpunit");
+        assert_eq!(composer.contains("pestphp/pest\""), pest, "{name}: {composer}");
+        assert_eq!(composer.contains("laravel/boost"), !answers.contains("noBoost"), "{name}: {composer}");
+        assert!(dir.join("vendor/autoload.php").exists(), "{name}: no vendor");
+        assert!(dir.join("public/build/manifest.json").exists(), "{name}: assets not built");
+        let status = stack.migration_status(name).unwrap();
+        assert!(status.contains("Ran") && !status.contains("Pending"), "{name}: {status}");
+        let package = read("package.json");
+        match name {
+            "kit-react" => {
+                assert!(package.contains("\"react\""), "{package}");
+                assert!(dir.join("app/Models/Team.php").exists(), "no teams");
+            }
+            "kit-livewire" => assert!(composer.contains("livewire/livewire"), "{composer}"),
+            _ => assert!(!package.contains("\"react\""), "{package}"),
+        }
+    }
+}

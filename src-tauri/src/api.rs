@@ -278,7 +278,10 @@ impl App {
             "save_site" => json!(stack.save_site(&name()?, arg::<Site>(a, "site")?)?),
             "remove_site" => json!(stack.remove_site(&name()?)?),
             "refresh_sites" => json!(stack.refresh_sites()?),
-            "create_project" => json!(stack.create_project(&name()?, &arg::<String>(a, "kind")?)?),
+            "create_project" => {
+                let starter = arg::<Option<projects::Starter>>(a, "starter")?.unwrap_or_default();
+                json!(stack.create_project_with(&name()?, &arg::<String>(a, "kind")?, &starter)?)
+            }
             "project_kinds" => json!(projects::KINDS),
             "project" => json!(stack.project(&name()?)?),
             "health" => json!(stack.health(&name()?)?),

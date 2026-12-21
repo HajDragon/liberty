@@ -13,7 +13,10 @@
   let kinds = $state<string[]>([]);
   let ca = $state<{ trusted: boolean; path: string } | null>(null);
   let edit = $state<{ name: string; config: Config; external: boolean; native: boolean } | null>(null);
-  let project = $state<{ name: string; kind: string; lang: string } | null>(null);
+  type Starter = { frontend: string; starterKit: boolean; workos: boolean; teams: boolean; classComponents: boolean; phpunit: boolean; noBoost: boolean };
+  let project = $state<{ name: string; kind: string; lang: string; starter: Starter } | null>(null);
+  const blank = (kind: string) => ({ name: '', kind, lang: '', starter: { frontend: 'blade', starterKit: false, workos: false, teams: false, classComponents: false, phpunit: false, noBoost: false } });
+  const frontends = [['blade', 'Blade'], ['react', 'React'], ['svelte', 'Svelte'], ['vue', 'Vue'], ['livewire', 'Livewire']];
   // The three Laravels are one choice in the form, followed by the language.
   const types = $derived([...new Set(kinds.map((k) => k.replace(/^laravel-.*/, 'laravel')))]);
 
@@ -28,7 +31,7 @@
   onMount(() => {
     // The Laravel screen's "New project" button lands here.
     if (app.focus === 'new-laravel') {
-      project = { name: '', kind: 'laravel', lang: '' };
+      project = blank('laravel');
       app.focus = '';
     }
     load();
@@ -68,7 +71,7 @@
     e.preventDefault();
     const p = project!;
     const kind = p.kind === 'laravel' ? `laravel-${p.lang}` : p.kind;
-    if (await act('project', () => api('create_project', { name: p.name, kind }), `${p.name}.test created`)) {
+    if (await act('project', () => api('create_project', { name: p.name, kind, starter: p.starter }), `${p.name}.test created`)) {
       project = null;
       load();
     }
@@ -88,7 +91,7 @@
   <header class="row between">
     <div><h1>Sites</h1><p class="muted small">Every folder in www becomes a .test site.</p></div>
     <div class="row">
-      <button class="primary" onclick={() => (project = { name: '', kind: 'php', lang: '' })}>+ New project</button>
+      <button class="primary" onclick={() => (project = blank('php'))}>+ New project</button>
       <button onclick={addFolder}>Add folder</button>
       <button disabled={app.busy.site} onclick={() => act('site', () => api('refresh_sites'), 'Sites reloaded').then(load)}>Rescan</button>
       <button onclick={() => open('folder')}>Open Liberty folder</button>
@@ -199,6 +202,41 @@
         <p class="muted small">Needs Rust from rustup.rs with the Microsoft C++ build tools. The first build takes several minutes.</p>
       {:else if project.kind === 'laravel' && project.lang === 'go'}
         <p class="muted small">Liberty downloads Go and the Laravel CLI if needed. This can take several minutes.</p>
+      {:else if project.kind === 'laravel' && project.lang === 'php'}
+        {@const starter = project.starter}
+        <label class="row">
+          <input type="checkbox" bind:checked={starter.starterKit} onchange={() => (starter.frontend = starter.starterKit ? 'react' : 'blade')} />
+          Use a starter kit
+        </label>
+        <label class="col">Frontend stack
+          <select bind:value={starter.frontend}>
+            {#each frontends.filter(([id]) => !starter.starterKit || id !== 'blade') as [id, label]}<option value={id}>{label}</option>{/each}
+          </select>
+        </label>
+        {#if starter.starterKit}
+          <label class="col">Authentication
+            <select bind:value={starter.workos}>
+              <option value={false}>Laravel's built-in authentication</option>
+              <option value={true}>WorkOS (needs a WorkOS account)</option>
+            </select>
+          </label>
+          {#if !starter.workos}
+            {#if starter.frontend === 'livewire'}
+              <label class="row"><input type="checkbox" checked={!starter.classComponents} onchange={(e) => (starter.classComponents = !e.currentTarget.checked)} /> Single-file Livewire components</label>
+            {/if}
+            {#if starter.frontend !== 'livewire' || !starter.classComponents}
+              <label class="row"><input type="checkbox" bind:checked={starter.teams} /> Teams support</label>
+            {/if}
+          {/if}
+        {/if}
+        <label class="col">Testing framework
+          <select bind:value={starter.phpunit}>
+            <option value={false}>Pest</option>
+            <option value={true}>PHPUnit</option>
+          </select>
+        </label>
+        <label class="row"><input type="checkbox" checked={!starter.noBoost} onchange={(e) => (starter.noBoost = !e.currentTarget.checked)} /> Laravel Boost, for AI assisted coding</label>
+        <p class="muted small">Starts on SQLite; switch databases on the Laravel screen. Needs an internet connection and takes several minutes.</p>
       {:else if project.kind === 'laravel' || project.kind === 'symfony'}
         <p class="muted small">Needs Composer (Packages screen) and an internet connection. This can take a few minutes.</p>
       {/if}

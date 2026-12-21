@@ -33,6 +33,13 @@ offered but left unticked. Redis on Windows is a community build. PHP 8.6 has no
 extension yet. A Meilisearch update starts with an empty index: run
 `php artisan scout:import` again.
 
+## New Laravel projects
+
+A new PHP project asks what `laravel new` asks: a starter kit or not, the frontend (Blade,
+React, Svelte, Vue or Livewire), for a starter kit the sign-in provider, single-file Livewire
+components and teams, then Pest or PHPUnit and Laravel Boost. Liberty runs Laravel's own CLI
+with your answers. The project starts on SQLite; switch databases on the Laravel screen.
+
 ## Laravel Rust and Laravel Go
 
 Choose **Laravel** for a new project and then the language; an existing folder is recognised

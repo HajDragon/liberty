@@ -211,7 +211,7 @@ pub fn parse_commands(text: &str) -> Vec<Value> {
 impl Stack {
     // ---------- toolchains ----------
 
-    fn installed_exe(&self, service: &str) -> Option<PathBuf> {
+    pub(crate) fn installed_exe(&self, service: &str) -> Option<PathBuf> {
         let version = catalog::installed(&self.root, service).into_iter().next()?;
         Some(self.root.version_dir(service, &version).join(catalog::main_exe(service)))
     }
