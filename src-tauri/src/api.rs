@@ -71,6 +71,7 @@ impl App {
             "appearance": s.appearance,
             "background": s.background,
             "autostart": s.autostart,
+            "notifications": s.notifications,
             "php_in_path": s.php_in_path,
             "http_port": s.nginx.port,
             "https_port": s.https_port,
@@ -139,6 +140,21 @@ impl App {
                 let on: bool = arg(a, "enabled")?;
                 json!(stack.update(|s| s.autostart = on)?)
             }
+            "set_notifications" => {
+                let on: bool = arg(a, "enabled")?;
+                json!(stack.update(|s| s.notifications = on)?)
+            }
+            "shares" => json!(stack.shares()),
+            "share_start" => json!(stack.share_start(&name()?)?),
+            "share_stop" => json!(stack.share_stop(&name()?)?),
+            "timing" => json!(stack.timing(&name()?, arg(a, "minutes")?)?),
+            "dumps" => json!(stack.dumps(&name()?)?),
+            "set_dumps" => json!(stack.set_dumps(arg(a, "enabled")?)?),
+            "dumps_clear" => json!(stack.dumps_clear()?),
+            "set_timing" => {
+                let on: bool = arg(a, "enabled")?;
+                json!(stack.apply("nginx", |s| s.timing = on)?)
+            }
             "set_https_port" => {
                 let port: u16 = arg(a, "port")?;
                 json!(stack.apply("nginx", |s| s.https_port = port)?)
@@ -167,6 +183,7 @@ impl App {
                     "meilisearch",
                     "rustfs",
                     "composer",
+                    "cloudflared",
                     "node",
                     "go",
                     "laravel",
@@ -445,7 +462,7 @@ impl App {
                                 front.push(bin);
                             }
                         }
-                        for exe in [stack.node(), stack.go_exe(), stack.cargo_exe()].into_iter().flatten() {
+                        for exe in [stack.node_for(&path), stack.go_exe(), stack.cargo_exe()].into_iter().flatten() {
                             front.extend(exe.parent().map(PathBuf::from));
                         }
                         let php = series.map(|series| stack.php_env(&series)).transpose()?;
@@ -472,6 +489,7 @@ impl App {
             "read_log" => json!(stack.read_log(&name()?)?),
 
             // ---------- database editor ----------
+            "jetbrains_datasource" => json!(stack.jetbrains_datasource(&name()?)?),
             "project_databases" => json!(stack.project_databases()),
             "databases" => json!(self.connect(a)?.databases()?),
             "tables" => {

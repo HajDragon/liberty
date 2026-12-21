@@ -242,8 +242,8 @@ impl Stack {
     }
 
     /// PATH and settings for building and running these projects.
-    pub(crate) fn native_env(&self) -> Result<Vec<(String, String)>> {
-        let mut path: Vec<PathBuf> = [self.go_exe(), self.cargo_exe(), self.node()]
+    pub(crate) fn native_env(&self, dir: &Path) -> Result<Vec<(String, String)>> {
+        let mut path: Vec<PathBuf> = [self.go_exe(), self.cargo_exe(), self.node_for(dir)]
             .into_iter()
             .flatten()
             .filter_map(|exe| exe.parent().map(Path::to_path_buf))
@@ -267,7 +267,7 @@ impl Stack {
     /// `cargo <args>` or `go <args>` in a project.
     pub(crate) fn tool_in(&self, lang: Lang, dir: &Path) -> Result<Command> {
         let mut cmd = command(self.toolchain(lang)?);
-        cmd.current_dir(dir).envs(self.native_env()?);
+        cmd.current_dir(dir).envs(self.native_env(dir)?);
         Ok(cmd)
     }
 
@@ -304,7 +304,7 @@ impl Stack {
         let cli = self.installed_exe("laravel").context("the Laravel CLI is not installed")?;
         let www = self.root.www();
         let mut cmd = command(cli);
-        cmd.args(["new", name, &format!("--{}", flag(lang))]).current_dir(&www).envs(self.native_env()?);
+        cmd.args(["new", name, &format!("--{}", flag(lang))]).current_dir(&www).envs(self.native_env(&www)?);
         if let Err(e) = run(&mut cmd) {
             // The CLI created this folder in this call, so removing it is safe.
             let _ = fs::remove_dir_all(www.join(name));
@@ -620,6 +620,10 @@ impl Stack {
         if dir.join("package.json").exists() {
             if self.node().is_none() {
                 add("node", false, "Node", "Node is not on this PC.".into(), Some("Install"));
+            } else if let Some(version) = self.missing_node(dir) {
+                let detail =
+                    format!("This project asks for Node {version}; the default is used. See the Packages screen.");
+                add("node", false, "Node", detail, None);
             }
             let installed = dir.join("node_modules").is_dir();
             let detail = if installed { "Installed." } else { "node_modules/ is missing." };

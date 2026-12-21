@@ -11,8 +11,12 @@ file is kept in `backups\env`). Liberty never changes a project whose `APP_ENV` 
 
 **Processes** runs Vite, the queue, the scheduler and Reverb for each project; they stop
 with Liberty. Vite runs over plain http on this PC, exactly as `npm run dev` would, so no
-browser has to trust a certificate for your scripts. The Node on your PC is used; without
-one, install it on the Packages screen. `.nvmrc` is not read.
+browser has to trust a certificate for your scripts. The newer of Liberty's Node (Packages
+screen) and the one on your PC is used.
+
+A project with `.nvmrc` or `.node-version` (a number such as `22` or `22.3.1`) runs on that
+version if it is installed by Liberty, by nvm-windows, or is the one on your PC. Otherwise the
+default is used and the health check or the dev server output says so. Liberty does not download a version by itself.
 
 Each project also has these tabs:
 
@@ -32,6 +36,50 @@ Each project also has these tabs:
 offered but left unticked. Redis on Windows is a community build. PHP 8.6 has no Redis
 extension yet. A Meilisearch update starts with an empty index: run
 `php artisan scout:import` again.
+
+## Request timing
+
+The **Timing** tab of a Laravel project shows how long requests took: the spread of response times, requests over time, the slowest routes and the latest requests. Nginx records it in `logs\timing.log`: time, site, method, status, duration and path, without the query string. Nothing in your project changes.
+
+Nginx does not know your routes, so numbers and IDs in a path are grouped as `:id`. Files such as CSS and images, and WebSockets, are not counted. **Record timing** switches it for all sites; it is separate from Nginx's access log. The tab reads the latest 4 MB of the log.
+
+## Dumps
+
+The **Dumps** tab of a Laravel (PHP) project lists every `dump()` and `dd()` it runs: in pages, background requests, queue jobs and Artisan commands. The page or terminal shows them as before. **Record dumps** is off until you turn it on, and applies to all sites.
+
+While on, PHP, in Liberty's terminals and on your PATH too, loads a small file of Liberty's before each script (`auto_prepend_file`), which defines `dump()` and `dd()` first. Turning it on or off restarts PHP; restart the queue and scheduler too. A project that declares its own `dump()` or `dd()` without checking `function_exists` stops with an error while this is on. Code that calls Symfony's dumper directly, without those two functions, is not listed.
+
+Dumped values are kept in `logs\dumps.jsonl`, and can contain anything your code passed, passwords included. **Clear all** empties it. The file is not shown on the Logs screen or to connected coding agents.
+
+## Sites for your own server
+
+A site can pass its requests to a server of the project's own, such as Next, Nuxt or Django. Under **Sites → Options**, set **Proxy to port** and, if Liberty should start it, the command, for example `npm run dev`. The command runs in the site folder with `PORT` set and the site's PHP and Node on PATH. **Start** and **Output** appear beside the site; the server stops with Liberty. Commands cannot contain quotes; put those in a script file.
+
+Some servers refuse a name they do not know. In Vite add `server: { allowedHosts: ['.test'] }`; in Django add `'.test'` to `ALLOWED_HOSTS`. A server that ignores `PORT` needs the port in its command: `npm run dev -- --port 3000` for Vite, `python manage.py runserver 3000` for Django. Liberty does not install Python; it must be on your PATH. A connected coding agent can start and stop the command you entered, but cannot change it.
+
+## Notifications
+
+Liberty shows a Windows notification when a server or project process fails, and when Mailpit
+catches mail. **Preferences** turns them off and has a **Test** button. If the test shows
+nothing, check that Windows notifications and Do not disturb allow it. Liberty registers its
+name under `HKCU\Software\Classes\AppUserModelId` the first time it shows one.
+
+## Public sharing
+
+**Share** beside a site gives it a temporary `trycloudflare.com` address through a Cloudflare
+quick tunnel, for showing work or receiving webhooks. No account is needed. Anyone with the
+address can use the site until you press **Stop sharing** or quit Liberty. It never starts by
+itself, and connected coding agents cannot start it.
+
+Before sharing a Laravel project, stop Vite and run `npm run build`: while Vite runs, pages load
+scripts from your own PC, which looks right to you and broken to everyone else. The same goes for
+anything else pointed at a `.test` or localhost address, such as Reverb. Everything in the folder
+served is reachable (only dotfiles are refused), so check a site that has no `public` folder.
+Visitors all appear as `127.0.0.1`, and a tunnel that restarts gets a new address.
+
+Turn `APP_DEBUG` off first if the project has secrets: debug error pages show them. Cloudflare
+sees the traffic, and offers quick tunnels for testing only. A dev server site receives its
+`.test` name as `Host`. Sharing is refused for production projects and for configs you manage.
 
 ## Updates
 
@@ -77,6 +125,12 @@ browsing, row editing, SQL and CSV, with the app still running; **Save a snapsho
 if the data matters. Not for SQLite: structure editing, and editing rows of a table
 without a primary or unique key. Databases on other servers and of production projects are
 not opened.
+
+**Add data source** on a project's Database tab puts its database in the Database tool window of
+PhpStorm and the other JetBrains IDEs, by writing `.idea\dataSources.xml` in a project you have opened in the IDE before. Your
+other data sources stay, the old file is copied to `backups\jetbrains`, and no password is
+written. If the IDE already has a data source for that database, nothing is added. Press it
+again after you change the database in `.env`.
 
 ## Database servers
 

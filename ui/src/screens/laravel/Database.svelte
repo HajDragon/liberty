@@ -77,6 +77,8 @@
     load();
   }
 
+  const addToIde = () => act('laravel', () => api('jetbrains_datasource', { name }), 'Data source added to .idea/dataSources.xml');
+
   const when = (t: number) => new Date(t * 1000).toLocaleString();
 </script>
 
@@ -130,6 +132,14 @@
     </table>
     <span class="muted small">The five newest automatic snapshots are kept; named ones stay until you delete them.</span>
   {/if}
+</section>
+
+<section class="glass card col">
+  <div class="row between">
+    <h2>JetBrains IDE</h2>
+    <button disabled={production} onclick={addToIde}>Add data source</button>
+  </div>
+  <span class="muted small">Adds this database to the Database tool window of PhpStorm and the other JetBrains IDEs, and leaves your other data sources as they are. No password is written: the IDE asks for it if there is one.</span>
 </section>
 
 <style>

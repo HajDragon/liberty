@@ -57,7 +57,25 @@ const grid = (columns: string[], data: (string | null)[][]) => ({ columns, rows:
 export async function mock(method: string, args: Record<string, any>): Promise<any> {
   switch (method) {
     case 'overview':
-      return { version: '0.2.0', root: 'C:\\liberty', appearance, background, vc_runtime: true, autostart: true, php_in_path: false, http_port: 80, https_port: 443, services, sites, hosts_pending: true, hosts_missing: ['shop', 'api'] };
+      return { version: '0.2.0', root: 'C:\\liberty', appearance, background, vc_runtime: true, autostart: true, notifications: true, php_in_path: false, http_port: 80, https_port: 443, services, sites, hosts_pending: true, hosts_missing: ['shop', 'api'] };
+    case 'set_timing': case 'set_dumps': case 'dumps_clear': return null;
+    case 'dumps': {
+      const at = Date.now() / 1000;
+      return { enabled: true, entries: [
+        { at: at - 4, kind: 'dump', file: 'app/Http/Controllers/OrderController.php', line: 42, source: 'GET /orders/42', text: 'App\\Models\\Order {#1\n  +id: 42\n  +total: "19.95"\n}' },
+        { at: at - 60, kind: 'dd', file: 'app/Jobs/SyncInventory.php', line: 18, source: 'artisan queue:listen', text: 'array:2 [\n  "sku" => "A-1"\n  "left" => 3\n]' },
+      ] };
+    }
+    case 'timing': {
+      const to = Date.now() / 1000;
+      const route = (method: string, path: string, p95: number) => ({ method, path, count: 12, p50: Math.round(p95 / 2), p95 });
+      return {
+        enabled: true, total: 214, errors: 1, p50: 88, p95: 420, from: to - 3600, to,
+        histogram: [12, 40, 82, 55, 18, 5, 2], throughput: Array.from({ length: 30 }, (_, i) => Math.round(10 + 8 * Math.sin(i / 4))),
+        routes: [route('POST', '/checkout', 1320), route('GET', '/dashboard', 260), route('GET', '/orders/:id', 233), route('GET', '/', 88)],
+        recent: [{ at: to - 5, method: 'GET', path: '/orders/42', status: 200, ms: 233 }, { at: to - 18, method: 'POST', path: '/checkout', status: 500, ms: 1320 }, { at: to - 40, method: 'GET', path: '/', status: 200, ms: 70 }],
+      };
+    }
     case 'update_check': return { latest: '9.9.9', newer: true };
     case 'set_appearance': appearance = args.appearance; return null;
     case 'set_background': background = args.id; return null;
@@ -69,7 +87,8 @@ export async function mock(method: string, args: Record<string, any>): Promise<a
       return null;
     }
     case 'start_all': case 'stop_all': return [];
-    case 'sites': return sites.map((info) => ({ info, config: { path: '', root: '', php: '', https: info.https, extra: '', takeover: false } }));
+    case 'sites': return sites.map((info) => ({ info, config: { path: '', root: '', php: '', https: info.https, extra: '', takeover: false, ...(info.name === 'blog' ? { port: 3000, command: 'npm run dev' } : { port: 0, command: '' }) } }));
+    case 'shares': return [{ name: 'shop', url: 'https://quiet-red-fox.trycloudflare.com', state: 'running', message: '' }];
     case 'php_list': return [
       { series: '8.5', version: '8.5.13', default: true, sites: ['shop', 'api'], workers: 4 },
       { series: '8.4', version: '8.4.28', default: false, sites: ['blog'], workers: 4 },
@@ -117,7 +136,8 @@ export async function mock(method: string, args: Record<string, any>): Promise<a
     case 'package_search': return [{ name: 'uuid', description: 'Generate and parse UUIDs.', version: '1.19.0', note: '400.0M downloads' }];
     case 'project': return { lang: args.name === 'api' ? 'rust' : 'php', name: args.name, dir: `C:\\liberty\\www\\${args.name}`, version: '12.0.0', requires_php: '^8.3', php: '8.5.13', database: 'mysql', app_url: `https://${args.name}.test`, packages: [], production: false };
     case 'health': return [{ id: 'env', ok: true, title: '.env file', detail: 'Present', fix: null }];
-    case 'env_plan': case 'project_services': case 'app_processes': return [];
+    case 'env_plan': case 'project_services': return [];
+    case 'app_processes': return args.name === 'blog' ? [{ kind: 'dev', label: 'Dev server', command: 'npm run dev', state: 'stopped', message: '' }] : [];
     case 'agents': return { boost: false, connected: false, shared: false, snippet: '{}' };
     default: return null;
   }

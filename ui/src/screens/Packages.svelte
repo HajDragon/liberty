@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../lib/api';
+  import Brand from '../lib/Brand.svelte';
   import { act, app, ask, toast } from '../lib/state.svelte';
   import { downloads, install, installing } from '../lib/downloads.svelte';
 
   type Package = { service: string; version: string; size_mb: number; note: string; installed: boolean; listed: boolean };
 
-  const names: Record<string, string> = { nginx: 'Nginx', php: 'PHP', mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', redis: 'Redis', meilisearch: 'Meilisearch', rustfs: 'RustFS', mailpit: 'Mailpit', composer: 'Composer', node: 'Node', go: 'Go', laravel: 'Laravel CLI' };
+  const names: Record<string, string> = { nginx: 'Nginx', php: 'PHP', mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', redis: 'Redis', meilisearch: 'Meilisearch', rustfs: 'RustFS', mailpit: 'Mailpit', composer: 'Composer', node: 'Node', go: 'Go', laravel: 'Laravel CLI', cloudflared: 'cloudflared' };
   let packages = $state<Package[]>([]);
   let active = $state<Record<string, string>>({});
   const services = $derived(
@@ -60,7 +61,7 @@
   <div class="cards">
     {#each services as service (service)}
       <section class="glass card col">
-        <h2>{names[service]}</h2>
+        <h2 class="row"><Brand name={service} />{names[service]}</h2>
         {#each packages.filter((p) => p.service === service) as p (p.version)}
           {@const key = `${p.service} ${p.version}`}
           <div class="version">
@@ -70,7 +71,7 @@
                 {#if installing[key]}
                   <span class="small muted">{Math.round((downloads[key] ?? 0) * 100)}%</span>
                 {:else if p.installed}
-                  {#if !inUse(p) && service !== 'composer' && service !== 'node'}<button class="tiny" onclick={() => use(p)}>Use</button>{/if}
+                  {#if !inUse(p) && !['composer', 'node', 'cloudflared'].includes(service)}<button class="tiny" onclick={() => use(p)}>Use</button>{/if}
                   <button class="tiny danger" onclick={() => remove(p)}>Remove</button>
                 {:else}
                   <button class="tiny primary" onclick={() => add(p)}>Install · {p.size_mb} MB</button>

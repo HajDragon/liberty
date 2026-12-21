@@ -69,6 +69,10 @@ pub struct Site {
     /// Extra Nginx lines inside this site's server block.
     pub extra: String,
     pub takeover: bool,
+    /// Pass requests to a server of the project's own on this port instead of serving files; 0 for none.
+    pub port: u16,
+    /// Starts that server, run in the site folder; empty if it is started some other way.
+    pub command: String,
 }
 
 impl Default for Site {
@@ -80,6 +84,8 @@ impl Default for Site {
             https: true,
             extra: String::new(),
             takeover: false,
+            port: 0,
+            command: String::new(),
         }
     }
 }
@@ -94,6 +100,12 @@ pub struct Settings {
     /// Start enabled services when the app opens.
     pub autostart: bool,
     pub php_in_path: bool,
+    /// Record how long each request takes, for the Timing tab.
+    pub timing: bool,
+    /// Record dump() and dd() calls, for the Dumps tab.
+    pub dumps: bool,
+    /// Windows notifications for failed programs and caught mail.
+    pub notifications: bool,
     pub https_port: u16,
     pub php_default: String,
     pub nginx: Server,
@@ -119,6 +131,9 @@ impl Default for Settings {
             background: String::new(),
             autostart: false,
             php_in_path: false,
+            timing: true,
+            dumps: false,
+            notifications: true,
             https_port: 443,
             php_default: String::new(),
             nginx: server(true, 80),

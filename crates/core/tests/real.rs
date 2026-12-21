@@ -406,6 +406,244 @@ fn laravel_project_is_created_checked_and_moved_to_mysql() {
     result.unwrap();
 }
 
+#[test]
+#[ignore]
+fn nginx_writes_the_timing_log() {
+    let stack = open();
+    install(&stack, "nginx", "1.30.8");
+    let site = stack.root.www().join("timed/public");
+    fs::create_dir_all(&site).unwrap();
+    fs::write(site.join("index.html"), "hi").unwrap();
+    stack.save_site("timed", Site { https: false, ..Site::default() }).unwrap();
+    stack.update(|s| s.timing = true).unwrap();
+    let _ = fs::remove_file(stack.root.logs().join("timing.log"));
+    stack.start("nginx").unwrap();
+    let get =
+        |path: &str| curl(&["--resolve", "timed.test:18080:127.0.0.1", &format!("http://timed.test:18080{path}")]);
+    get("/?token=secret");
+    get("/orders/42");
+    // Nginx logs after it answers.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let seen = stack.timing("timed", 0);
+    let log = fs::read_to_string(stack.root.logs().join("timing.log"));
+    // Every mix of the two switches is a config Nginx accepts.
+    for (access, timing) in [("off", true), ("off", false), ("on", false), ("on", true)] {
+        stack
+            .apply("nginx", |s| {
+                s.nginx.values.insert("access_log".into(), access.into());
+                s.timing = timing;
+            })
+            .unwrap();
+    }
+    let stop = stack.stop_all();
+    assert!(stop.is_empty(), "{stop:?}");
+    let (seen, log) = (seen.unwrap(), log.unwrap());
+    assert!(!log.contains("secret"), "{log}");
+    assert_eq!(seen.total, 2, "{log}");
+    assert!(seen.routes.iter().any(|r| r.path == "/orders/:id"), "{log}");
+}
+
+#[test]
+#[ignore]
+fn dumps_are_recorded_from_pages_and_scripts() {
+    let stack = open();
+    install(&stack, "nginx", "1.30.8");
+    install(&stack, "php", "8.5.13");
+    let site = stack.root.www().join("dumped/public");
+    fs::create_dir_all(&site).unwrap();
+    // Plain PHP has no dump() of its own, so the page asks first.
+    fs::write(site.join("index.php"), "<?php if (function_exists('dump')) { dump(['id' => 42]); } echo 'done';")
+        .unwrap();
+    let script = stack.root.www().join("dumped/job.php");
+    fs::write(&script, "<?php $o = new stdClass; $o->self = $o; dump(a: $o); dd('last'); echo 'not reached';").unwrap();
+    stack.save_site("dumped", Site { https: false, php: "8.5".into(), ..Site::default() }).unwrap();
+    stack.set_dumps(true).unwrap();
+    stack.dumps_clear().unwrap();
+    stack.start("php:8.5").unwrap();
+    stack.start("nginx").unwrap();
+    let get = || curl(&["--resolve", "dumped.test:18080:127.0.0.1", "http://dumped.test:18080/?token=secret"]);
+    let run = || {
+        let env = stack.php_env("8.5").unwrap();
+        util::command(&env.exe).envs(env.vars.clone()).arg(&script).output().unwrap()
+    };
+    let page = get();
+    let ran = run();
+    let seen = stack.dumps("dumped");
+    // Turning it off reaches the running server.
+    stack.set_dumps(false).unwrap();
+    stack.dumps_clear().unwrap();
+    let plain = curl(&["--resolve", "dumped.test:18080:127.0.0.1", "http://dumped.test:18080/"]);
+    let after = stack.dumps("dumped");
+    let stop = stack.stop_all();
+    assert!(stop.is_empty(), "{stop:?}");
+
+    let (seen, after) = (seen.unwrap(), after.unwrap());
+    // The page still shows its own dump.
+    assert!(page.contains("42") && page.ends_with("done"), "{page}");
+    assert_eq!(ran.status.code(), Some(1), "{ran:?}");
+    assert!(!String::from_utf8_lossy(&ran.stdout).contains("not reached"));
+    let got: Vec<_> = seen.entries.iter().map(|d| (d.kind.as_str(), d.source.as_str(), d.file.as_str())).collect();
+    assert_eq!(
+        got,
+        [("dd", "job.php", "job.php"), ("dump", "job.php", "job.php"), ("dump", "GET /", "public/index.php")]
+    );
+    assert!(seen.entries[2].text.contains("42"), "{}", seen.entries[2].text);
+    assert!(seen.entries[1].text.starts_with("a: "), "{}", seen.entries[1].text);
+    assert!(plain == "done" && !after.enabled && after.entries.is_empty(), "{plain}");
+}
+
+#[test]
+#[ignore]
+fn a_site_passes_requests_to_its_own_command() {
+    let stack = open();
+    install(&stack, "nginx", "1.30.8");
+    install(&stack, "php", "8.5.13");
+    let dir = stack.root.www().join("served");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("router.php"),
+        "<?php echo getenv('PORT'), ' ', $_SERVER['HTTP_HOST'], ' ', $_SERVER['REQUEST_URI'];",
+    )
+    .unwrap();
+    let site = Site {
+        https: false,
+        php: "8.5".into(),
+        port: 18123,
+        command: "php -S [::1]:18123 router.php".into(),
+        ..Site::default()
+    };
+    // Django listens on 127.0.0.1 only and a stock Vite on ::1 only.
+    for address in ["127.0.0.1", "[::1]"] {
+        let command = format!("php -S {address}:18123 router.php");
+        stack.save_site("served", Site { command, ..site.clone() }).unwrap();
+        stack.app_start("served", "dev").unwrap();
+        stack.start("nginx").unwrap();
+        let before = std::time::Instant::now();
+        curl(&["--resolve", "served.test:18080:127.0.0.1", "http://served.test:18080/"]);
+        assert!(before.elapsed() < std::time::Duration::from_millis(1200), "{address}: {:?}", before.elapsed());
+        stack.app_stop("served", "dev").unwrap();
+    }
+    stack.save_site("served", site.clone()).unwrap();
+    assert!(stack.save_site("served", Site { command: "php \"x\"".into(), ..site.clone() }).is_err());
+    assert!(stack.save_site("served", Site { port: 18080, ..site.clone() }).is_err());
+    let started = stack.app_start("served", "dev");
+    let nginx = stack.start("nginx");
+    let page = curl(&["--resolve", "served.test:18080:127.0.0.1", "http://served.test:18080/a?b=1"]);
+    let state = stack.app_processes("served");
+    let stopped = stack.app_stop("served", "dev");
+    let still = util::loopback_open(18123);
+    let stop = stack.stop_all();
+    stack.remove_site("served").unwrap();
+    assert!(stop.is_empty(), "{stop:?}");
+    started.unwrap();
+    nginx.unwrap();
+    stopped.unwrap();
+    assert_eq!(page, "18123 served.test /a?b=1");
+    assert_eq!(state.unwrap().iter().map(|p| p.kind).collect::<Vec<_>>(), ["dev"]);
+    assert!(!still, "the server outlived Stop");
+}
+
+#[test]
+#[ignore]
+fn a_project_runs_on_the_node_it_asks_for() {
+    let stack = open();
+    // A copy of this PC's Node as Liberty's, and a newer folder that would otherwise win.
+    let pc = run_text("node", &["-p", "process.execPath + '|' + process.versions.node"]);
+    let (exe, version) = pc.trim().split_once('|').unwrap();
+    for folder in [version, "99.0.0"] {
+        let bin = stack.root.version_dir("node", folder);
+        fs::create_dir_all(&bin).unwrap();
+        fs::copy(exe, bin.join("node.exe")).unwrap();
+    }
+    let dir = stack.root.www().join("noded");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("server.js"),
+        "require('http').createServer((q, r) => r.end(process.execPath)).listen(process.env.PORT)",
+    )
+    .unwrap();
+    fs::write(dir.join(".nvmrc"), format!("v{}\n", version.split('.').next().unwrap())).unwrap();
+    let site = Site { https: false, port: 18124, command: "node server.js".into(), ..Site::default() };
+    stack.save_site("noded", site).unwrap();
+    let started = stack.app_start("noded", "dev");
+    let used = curl(&["http://localhost:18124/"]);
+    let stopped = stack.app_stop("noded", "dev");
+    stack.remove_site("noded").unwrap();
+    for folder in [version, "99.0.0"] {
+        fs::remove_dir_all(stack.root.version_dir("node", folder)).unwrap();
+    }
+    started.unwrap();
+    stopped.unwrap();
+    assert!(used.contains(&format!("\\node\\{version}\\")), "{used}");
+}
+
+fn run_text(program: &str, args: &[&str]) -> String {
+    let out = std::process::Command::new(program).args(args).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+#[ignore]
+fn the_ide_gets_the_projects_database() {
+    let stack = open();
+    let dir = stack.root.www().join("ided");
+    fs::create_dir_all(dir.join("database")).unwrap();
+    fs::write(dir.join("artisan"), "").unwrap();
+    fs::write(dir.join("composer.json"), r#"{"require":{"laravel/framework":"^12"}}"#).unwrap();
+    fs::write(dir.join(".env"), "APP_ENV=local\nDB_CONNECTION=sqlite\n").unwrap();
+    fs::write(dir.join("database/database.sqlite"), "").unwrap();
+    let file = dir.join(".idea/dataSources.xml");
+    let unopened = stack.jetbrains_datasource("ided");
+    fs::create_dir_all(dir.join(".idea")).unwrap();
+    let added = stack.jetbrains_datasource("ided");
+    let again = stack.jetbrains_datasource("ided");
+    let sqlite = fs::read_to_string(&file).unwrap_or_default();
+    let port = stack.settings().port("mysql");
+    let env = format!("APP_ENV=local\nDB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_PORT={port}\nDB_DATABASE=shop\nDB_USERNAME=root\nDB_PASSWORD=not-written\n");
+    fs::write(dir.join(".env"), env).unwrap();
+    let changed = stack.jetbrains_datasource("ided");
+    let mysql = fs::read_to_string(&file).unwrap_or_default();
+    fs::remove_dir_all(&dir).unwrap();
+    assert!(unopened.is_err(), "it made .idea itself");
+    added.unwrap();
+    again.unwrap();
+    changed.unwrap();
+    assert!(sqlite.contains("jdbc:sqlite:$PROJECT_DIR$/database/database.sqlite<"), "{sqlite}");
+    assert!(mysql.contains(&format!("jdbc:mysql://127.0.0.1:{port}/shop?user=root<")), "{mysql}");
+    assert!(mysql.matches("<data-source ").count() == 1 && !mysql.contains("not-written"), "{mysql}");
+}
+
+#[test]
+#[ignore]
+fn a_shared_site_answers_to_any_name_on_its_own_port() {
+    let stack = open();
+    install(&stack, "nginx", "1.30.8");
+    install(&stack, "php", "8.5.13");
+    let dir = stack.root.www().join("shown");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("index.php"), "<?php echo $_SERVER['HTTP_HOST'], ' ', $_SERVER['HTTPS'] ?? 'off';").unwrap();
+    fs::write(dir.join(".env"), "APP_ENV=local\nSECRET=1\n").unwrap();
+    stack.save_site("shown", Site { https: false, php: "8.5".into(), ..Site::default() }).unwrap();
+    stack.start("php:8.5").unwrap();
+    stack.start("nginx").unwrap();
+    let port = stack.share_listen("shown");
+    let at = |path: &str| {
+        let url = format!("http://127.0.0.1:{}{path}", port.as_ref().map_or(0, |p| *p));
+        curl(&["-H", "Host: red-fox.trycloudflare.com", &url])
+    };
+    let (page, dotfile) = (at("/"), at("/.env"));
+    let stopped = stack.share_stop("shown");
+    let still = port.as_ref().is_ok_and(|p| util::port_open(*p));
+    let stop = stack.stop_all();
+    stack.remove_site("shown").unwrap();
+    assert!(stop.is_empty(), "{stop:?}");
+    port.unwrap();
+    stopped.unwrap();
+    assert_eq!(page, "red-fox.trycloudflare.com on");
+    assert!(!dotfile.contains("SECRET") && dotfile.contains("403"), "a dotfile was served");
+    assert!(!still, "the port stayed open");
+}
+
 fn wait_for(what: &str, seconds: u64, mut done: impl FnMut() -> bool) {
     for _ in 0..seconds * 4 {
         if done() {

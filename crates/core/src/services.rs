@@ -1,7 +1,7 @@
 //! Starting, watching and stopping server processes.
 
 use crate::util::{
-    command, kill_pid, port_free, port_open, port_owner, process_path, tail, tail_file, write_atomic, Root,
+    command, kill_pid, loopback_open, port_free, port_owner, process_path, tail, tail_file, write_atomic, Root,
 };
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
@@ -164,6 +164,13 @@ impl Supervisor {
         self.lock().keys().cloned().collect()
     }
 
+    /// Everything that stopped on its own or did not start, with why.
+    pub fn failed(&self) -> Vec<(String, String)> {
+        let procs = self.lock();
+        let failed = procs.iter().filter(|(_, p)| p.state == State::Failed);
+        failed.map(|(id, p)| (id.clone(), p.message.clone())).collect()
+    }
+
     pub fn state(&self, id: &str) -> (State, String, Option<u32>) {
         match self.lock().get(id) {
             Some(p) => (p.state, p.message.clone(), p.pid.or_else(|| p.children.first().map(|c| c.1.id()))),
@@ -280,8 +287,13 @@ impl Supervisor {
                 bail!("the server stopped while starting.\n{}", recent());
             }
             // Without a port, surviving the first moment counts as started.
-            let ready =
-                |port: u16| if port == 0 { started.elapsed() > Duration::from_millis(1500) } else { port_open(port) };
+            let ready = |port: u16| {
+                if port == 0 {
+                    started.elapsed() > Duration::from_millis(1500)
+                } else {
+                    loopback_open(port)
+                }
+            };
             if launch.processes.iter().all(|(port, _)| ready(*port)) {
                 break;
             }

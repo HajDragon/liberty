@@ -1,11 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import Brand from '../lib/Brand.svelte';
   import { api, pickFolder } from '../lib/api';
   import { act, app, ask, go, toast, type SiteInfo } from '../lib/state.svelte';
   import Modal from '../lib/Modal.svelte';
   import Toggle from '../lib/Toggle.svelte';
 
-  type Config = { path: string; root: string; php: string; https: boolean; extra: string; takeover: boolean };
+  type Config = { path: string; root: string; php: string; https: boolean; extra: string; takeover: boolean; port: number; command: string };
+  type Dev = { kind: string; state: string; message: string };
   type Row = { info: SiteInfo; config: Config };
 
   let sites = $state<Row[]>([]);
@@ -20,10 +22,63 @@
   // The three Laravels are one choice in the form, followed by the language.
   const types = $derived([...new Set(kinds.map((k) => k.replace(/^laravel-.*/, 'laravel')))]);
 
+  // The dev server of each site that has a command.
+  let dev = $state<Record<string, Dev>>({});
+  let log = $state<{ name: string; text: string } | null>(null);
+
+  async function loadDev() {
+    const found: Record<string, Dev> = {};
+    for (const { info, config } of sites.filter((r) => r.config.command)) {
+      const list = await api<Dev[]>('app_processes', { name: info.name }).catch(() => []);
+      const d = list.find((p) => p.kind === 'dev');
+      if (d) found[info.name] = d;
+    }
+    dev = found;
+  }
+
+  async function toggleDev(name: string) {
+    const stop = dev[name]?.state === 'running';
+    await act(`dev ${name}`, () => api(stop ? 'app_stop' : 'app_start', { name, id: 'dev' }));
+    loadDev();
+  }
+
+  const showLog = async (name: string) => (log = { name, text: await api('app_log', { name, id: 'dev' }).catch(String) });
+
+  type Share = { name: string; url: string | null; state: string; message: string };
+  let shares = $state<Share[]>([]);
+  const loadShares = async () => (shares = await api<Share[]>('shares').catch(() => []) ?? []);
+
+  async function share(name: string) {
+    const ok = await ask({
+      title: `Put ${name}.test on the internet?`,
+      body: 'Anyone who has the address can use the site until you stop sharing or quit Liberty. Everything in the folder served can be reached, and error pages with debugging on (APP_DEBUG) can show passwords and keys from .env. Stop Vite and run npm run build first: visitors cannot reach .test or localhost addresses. The first time, Liberty downloads cloudflared (53 MB). Nginx restarts for a moment.',
+      confirm: 'Share', danger: true,
+    });
+    if (ok === null) return;
+    await act(`share ${name}`, () => api('share_start', { name }));
+    loadShares();
+  }
+
+  async function unshare(name: string) {
+    await act(`share ${name}`, () => api('share_stop', { name }), 'Sharing stopped');
+    loadShares();
+  }
+
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Address copied');
+    } catch (e) {
+      toast(String(e), true);
+    }
+  }
+
   async function load() {
     try {
       [sites, php, kinds] = await Promise.all([api('sites'), api('php_list'), api('project_kinds')]);
       ca = await api('ca_status');
+      loadDev();
+      loadShares();
     } catch (e) {
       toast(String(e), true);
     }
@@ -35,6 +90,8 @@
       app.focus = '';
     }
     load();
+    const timer = setInterval(() => document.visibilityState === 'visible' && (loadDev(), loadShares()), 3000);
+    return () => clearInterval(timer);
   });
 
   const open = (what: string, name?: string) => act('open', () => api('open', { what, name }));
@@ -54,7 +111,7 @@
     const guess = path.split(/[\\/]/).pop()!.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     const name = await ask({ title: 'Add site', body: path, confirm: 'Add', input: { label: 'Name (becomes name.test)', value: guess } });
     if (name === null) return;
-    const config: Config = { path, root: '', php: '', https: true, extra: '', takeover: false };
+    const config: Config = { path, root: '', php: '', https: true, extra: '', takeover: false, port: 0, command: '' };
     if (await act('site', () => api('save_site', { name, site: config }), `${name}.test added`)) load();
   }
 
@@ -110,6 +167,19 @@
     </section>
   {/if}
 
+  {#each shares as s (s.name)}
+    <section class="glass card row between" role="status">
+      <span class="grow"><b class="warn">{s.name}.test is public</b><br />
+        {#if s.url}<span class="mono" style="user-select:text">{s.url}</span>
+        {:else}<span class="muted small">{s.state === 'failed' ? s.message : 'Waiting for the address…'}</span>{/if}
+      </span>
+      <div class="row">
+        {#if s.url}<button class="tiny" onclick={() => copy(s.url!)}>Copy</button>{/if}
+        <button class="tiny danger" disabled={app.busy[`share ${s.name}`]} onclick={() => unshare(s.name)}>Stop sharing</button>
+      </div>
+    </section>
+  {/each}
+
   <section class="glass card">
     {#if !sites.length}
       <p class="muted">No sites yet.</p>
@@ -119,13 +189,24 @@
         <tbody>
           {#each sites as row (row.info.name)}
             <tr>
-              <td><button class="ghost tiny" onclick={() => open('site', row.info.name)}><b>{row.info.name}.test</b> ↗</button></td>
-              <td class="mono muted">{row.info.root}</td>
-              <td>{row.info.lang !== 'php' ? { rust: 'Rust', go: 'Go' }[row.info.lang] : row.info.php ?? '—'}</td>
+              <td style="white-space:nowrap"><Brand name={row.info.lang !== 'php' ? row.info.lang : row.info.laravel ? 'laravel' : row.info.php ? 'php' : 'static'} /> <button class="ghost tiny" onclick={() => open('site', row.info.name)}><b>{row.info.name}.test</b> ↗</button></td>
+              <td class="mono muted" style="overflow-wrap:anywhere">{row.config.port ? `port ${row.config.port}` : row.info.root}</td>
+              <td>{row.config.port ? '—' : row.info.lang !== 'php' ? { rust: 'Rust', go: 'Go' }[row.info.lang] : row.info.php ?? '—'}</td>
               <td>{row.info.https ? 'on' : 'off'}</td>
               <td>
-                <div class="row" style="justify-content:flex-end">
+                <!-- Without a width the table squeezes this column to one button per line. -->
+                <div class="row" style="justify-content:flex-end;min-width:250px">
                   {#if row.info.laravel}<button class="tiny primary" onclick={() => go('laravel', row.info.name)}>Laravel</button>{/if}
+                  {#if row.config.command}
+                    {@const d = dev[row.info.name]}
+                    <button class="tiny" class:primary={d?.state !== 'running'} disabled={app.busy[`dev ${row.info.name}`]} title={d?.message || row.config.command} onclick={() => toggleDev(row.info.name)}>
+                      {app.busy[`dev ${row.info.name}`] ? 'Working…' : d?.state === 'running' ? 'Stop' : 'Start'}
+                    </button>
+                    <button class="tiny" class:danger={d?.state === 'failed'} onclick={() => showLog(row.info.name)}>Output</button>
+                  {/if}
+                  {#if !shares.some((s) => s.name === row.info.name)}
+                    <button class="tiny" disabled={app.busy[`share ${row.info.name}`]} onclick={() => share(row.info.name)}>{app.busy[`share ${row.info.name}`] ? 'Working…' : 'Share'}</button>
+                  {/if}
                   <button class="tiny" onclick={() => open('folder', row.info.name)}>Folder</button>
                   <button class="tiny" onclick={() => open('terminal', row.info.name)}>Terminal</button>
                   <button class="tiny" onclick={() => (edit = { name: row.info.name, external: !row.info.in_www, native: row.info.lang !== 'php', config: { ...row.config } })}>Options</button>
@@ -159,6 +240,15 @@
         {/if}
         <div class="col">HTTPS<Toggle checked={edit.config.https} label="HTTPS" onchange={(v) => (edit!.config.https = v)} /></div>
       </div>
+      <div class="row">
+        <label class="col">Proxy to port
+          <input type="number" min="0" max="65535" value={edit.config.port || ''} oninput={(e) => (edit!.config.port = Number(e.currentTarget.value) || 0)} placeholder="off" />
+        </label>
+        <label class="col grow">Command that starts it (optional)
+          <input bind:value={edit.config.command} placeholder="npm run dev" disabled={!edit.config.port} />
+        </label>
+      </div>
+      <p class="muted small">For Next, Nuxt, Django or any server of your own: Nginx passes the site to that port instead of serving files. The command runs in the site folder with PORT set.</p>
       <label class="col">Extra Nginx lines for this site
         <textarea bind:value={edit.config.extra} rows="6" placeholder={'location /api/ {\n    add_header Access-Control-Allow-Origin *;\n}'} disabled={edit.config.takeover}></textarea>
       </label>
@@ -172,6 +262,16 @@
         <button class="primary" disabled={app.busy.site}>Save</button>
       </div>
     </form>
+  </Modal>
+{/if}
+
+{#if log}
+  <Modal title="{log.name}.test output" wide onclose={() => (log = null)}>
+    <pre class="glass card" style="max-height:50vh;overflow:auto">{log.text || 'Nothing yet.'}</pre>
+    <div class="row" style="justify-content:flex-end">
+      <button onclick={() => showLog(log!.name)}>Refresh</button>
+      <button onclick={() => (log = null)}>Close</button>
+    </div>
   </Modal>
 {/if}
 
