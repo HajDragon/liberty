@@ -13,6 +13,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
@@ -40,6 +41,8 @@ pub struct Stack {
     pub services: Supervisor,
     /// Serialises config changes so two saves cannot interleave.
     changes: Mutex<()>,
+    /// Sites with a public address, and the local port each is served on for it.
+    shares: Mutex<BTreeMap<String, u16>>,
 }
 
 fn label(id: &str) -> String {
@@ -59,6 +62,10 @@ fn label(id: &str) -> String {
 const PHOTO: &str = "data:image/webp;base64,";
 
 impl Stack {
+    pub(crate) fn shared(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, u16>> {
+        self.shares.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Settings and paths only: takes over no server and tidies nothing.
     pub fn load(root: PathBuf) -> Result<Stack> {
         let root = Root(root);
@@ -68,6 +75,7 @@ impl Stack {
             root,
             settings: Mutex::new(settings),
             changes: Mutex::new(()),
+            shares: Mutex::default(),
         })
     }
 
@@ -584,11 +592,12 @@ impl Stack {
     pub fn stop_all(&self) -> Vec<String> {
         let mut errors = Vec::new();
         // Project processes too, so nothing keeps running against a stopped database.
-        for id in self.services.ids().into_iter().filter(|id| id.starts_with("app:")) {
+        for id in self.services.ids().into_iter().filter(|id| id.starts_with("app:") || id.starts_with("share:")) {
             if let Err(e) = self.services.stop(&id, false) {
                 errors.push(format!("{id}: {e:#}"));
             }
         }
+        self.shared().clear();
         for id in self.service_ids() {
             if let Err(e) = self.stop(&id, false) {
                 errors.push(format!("{}: {e:#}", label(&id)));
@@ -616,10 +625,17 @@ impl Stack {
             })
             .collect();
         let default_php = sites::default_php(s, &installed);
+        let shares = self.shared().clone();
         config::write_nginx(
             &self.root,
             s,
-            &NginxInput { version: &version, sites: &sites, php: &php, default_php: default_php.as_deref() },
+            &NginxInput {
+                version: &version,
+                sites: &sites,
+                php: &php,
+                default_php: default_php.as_deref(),
+                shares: &shares,
+            },
             out,
         )
     }
@@ -868,6 +884,7 @@ impl Stack {
 
     /// Forget a site's settings. The folder and its files are left alone.
     pub fn remove_site(&self, name: &str) -> Result<()> {
+        self.share_stop(name)?;
         self.app_stop(name, "dev")?;
         let key = name.to_string();
         self.apply("nginx", move |s| {

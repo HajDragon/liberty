@@ -44,11 +44,41 @@
 
   const showLog = async (name: string) => (log = { name, text: await api('app_log', { name, id: 'dev' }).catch(String) });
 
+  type Share = { name: string; url: string | null; state: string; message: string };
+  let shares = $state<Share[]>([]);
+  const loadShares = async () => (shares = await api<Share[]>('shares').catch(() => []) ?? []);
+
+  async function share(name: string) {
+    const ok = await ask({
+      title: `Put ${name}.test on the internet?`,
+      body: 'Anyone who has the address can use the site until you stop sharing or quit Liberty. Everything in the folder served can be reached, and error pages with debugging on (APP_DEBUG) can show passwords and keys from .env. Stop Vite and run npm run build first: visitors cannot reach .test or localhost addresses. The first time, Liberty downloads cloudflared (53 MB). Nginx restarts for a moment.',
+      confirm: 'Share', danger: true,
+    });
+    if (ok === null) return;
+    await act(`share ${name}`, () => api('share_start', { name }));
+    loadShares();
+  }
+
+  async function unshare(name: string) {
+    await act(`share ${name}`, () => api('share_stop', { name }), 'Sharing stopped');
+    loadShares();
+  }
+
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Address copied');
+    } catch (e) {
+      toast(String(e), true);
+    }
+  }
+
   async function load() {
     try {
       [sites, php, kinds] = await Promise.all([api('sites'), api('php_list'), api('project_kinds')]);
       ca = await api('ca_status');
       loadDev();
+      loadShares();
     } catch (e) {
       toast(String(e), true);
     }
@@ -60,7 +90,7 @@
       app.focus = '';
     }
     load();
-    const timer = setInterval(() => document.visibilityState === 'visible' && loadDev(), 3000);
+    const timer = setInterval(() => document.visibilityState === 'visible' && (loadDev(), loadShares()), 3000);
     return () => clearInterval(timer);
   });
 
@@ -137,6 +167,19 @@
     </section>
   {/if}
 
+  {#each shares as s (s.name)}
+    <section class="glass card row between" role="status">
+      <span class="grow"><b class="warn">{s.name}.test is public</b><br />
+        {#if s.url}<span class="mono" style="user-select:text">{s.url}</span>
+        {:else}<span class="muted small">{s.state === 'failed' ? s.message : 'Waiting for the address…'}</span>{/if}
+      </span>
+      <div class="row">
+        {#if s.url}<button class="tiny" onclick={() => copy(s.url!)}>Copy</button>{/if}
+        <button class="tiny danger" disabled={app.busy[`share ${s.name}`]} onclick={() => unshare(s.name)}>Stop sharing</button>
+      </div>
+    </section>
+  {/each}
+
   <section class="glass card">
     {#if !sites.length}
       <p class="muted">No sites yet.</p>
@@ -160,6 +203,9 @@
                       {app.busy[`dev ${row.info.name}`] ? 'Working…' : d?.state === 'running' ? 'Stop' : 'Start'}
                     </button>
                     <button class="tiny" class:danger={d?.state === 'failed'} onclick={() => showLog(row.info.name)}>Output</button>
+                  {/if}
+                  {#if !shares.some((s) => s.name === row.info.name)}
+                    <button class="tiny" disabled={app.busy[`share ${row.info.name}`]} onclick={() => share(row.info.name)}>{app.busy[`share ${row.info.name}`] ? 'Working…' : 'Share'}</button>
                   {/if}
                   <button class="tiny" onclick={() => open('folder', row.info.name)}>Folder</button>
                   <button class="tiny" onclick={() => open('terminal', row.info.name)}>Terminal</button>

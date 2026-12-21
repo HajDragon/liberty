@@ -21,6 +21,7 @@ pub mod projects;
 pub mod registry;
 pub mod services;
 pub mod settings;
+pub mod share;
 pub mod sites;
 pub mod stack;
 pub mod timing;

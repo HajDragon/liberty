@@ -50,6 +50,7 @@ pub fn main_exe(service: &str) -> &'static str {
         "meilisearch" => "meilisearch.exe",
         "rustfs" => "rustfs.exe",
         "composer" => "composer.phar",
+        "cloudflared" => "cloudflared.exe",
         "node" => "node.exe",
         "go" => "bin/go.exe",
         "laravel" => "laravel.exe",

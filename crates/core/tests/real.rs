@@ -613,6 +613,37 @@ fn the_ide_gets_the_projects_database() {
     assert!(mysql.matches("<data-source ").count() == 1 && !mysql.contains("not-written"), "{mysql}");
 }
 
+#[test]
+#[ignore]
+fn a_shared_site_answers_to_any_name_on_its_own_port() {
+    let stack = open();
+    install(&stack, "nginx", "1.30.8");
+    install(&stack, "php", "8.5.13");
+    let dir = stack.root.www().join("shown");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("index.php"), "<?php echo $_SERVER['HTTP_HOST'], ' ', $_SERVER['HTTPS'] ?? 'off';").unwrap();
+    fs::write(dir.join(".env"), "APP_ENV=local\nSECRET=1\n").unwrap();
+    stack.save_site("shown", Site { https: false, php: "8.5".into(), ..Site::default() }).unwrap();
+    stack.start("php:8.5").unwrap();
+    stack.start("nginx").unwrap();
+    let port = stack.share_listen("shown");
+    let at = |path: &str| {
+        let url = format!("http://127.0.0.1:{}{path}", port.as_ref().map_or(0, |p| *p));
+        curl(&["-H", "Host: red-fox.trycloudflare.com", &url])
+    };
+    let (page, secret) = (at("/"), at("/.env"));
+    let stopped = stack.share_stop("shown");
+    let still = port.as_ref().is_ok_and(|p| util::port_open(*p));
+    let stop = stack.stop_all();
+    stack.remove_site("shown").unwrap();
+    assert!(stop.is_empty(), "{stop:?}");
+    port.unwrap();
+    stopped.unwrap();
+    assert_eq!(page, "red-fox.trycloudflare.com on");
+    assert!(!secret.contains("SECRET") && secret.contains("403"), "{secret}");
+    assert!(!still, "the port stayed open");
+}
+
 fn wait_for(what: &str, seconds: u64, mut done: impl FnMut() -> bool) {
     for _ in 0..seconds * 4 {
         if done() {

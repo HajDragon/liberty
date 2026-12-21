@@ -64,6 +64,23 @@ catches mail. **Preferences** turns them off and has a **Test** button. If the t
 nothing, check that Windows notifications and Do not disturb allow it. Liberty registers its
 name under `HKCU\Software\Classes\AppUserModelId` the first time it shows one.
 
+## Public sharing
+
+**Share** beside a site gives it a temporary `trycloudflare.com` address through a Cloudflare
+quick tunnel, for showing work or receiving webhooks. No account is needed. Anyone with the
+address can use the site until you press **Stop sharing** or quit Liberty. It never starts by
+itself, and connected coding agents cannot start it.
+
+Before sharing a Laravel project, stop Vite and run `npm run build`: while Vite runs, pages load
+scripts from your own PC, which looks right to you and broken to everyone else. The same goes for
+anything else pointed at a `.test` or localhost address, such as Reverb. Everything in the folder
+served is reachable (only dotfiles are refused), so check a site that has no `public` folder.
+Visitors all appear as `127.0.0.1`, and a tunnel that restarts gets a new address.
+
+Turn `APP_DEBUG` off first if the project has secrets: debug error pages show them. Cloudflare
+sees the traffic, and offers quick tunnels for testing only. A dev server site receives its
+`.test` name as `Host`. Sharing is refused for production projects and for configs you manage.
+
 ## Updates
 
 Liberty looks for a newer GitHub release when it opens. **Update** in the banner or under

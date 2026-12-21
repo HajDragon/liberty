@@ -88,6 +88,7 @@ export async function mock(method: string, args: Record<string, any>): Promise<a
     }
     case 'start_all': case 'stop_all': return [];
     case 'sites': return sites.map((info) => ({ info, config: { path: '', root: '', php: '', https: info.https, extra: '', takeover: false, ...(info.name === 'blog' ? { port: 3000, command: 'npm run dev' } : { port: 0, command: '' }) } }));
+    case 'shares': return [{ name: 'shop', url: 'https://quiet-red-fox.trycloudflare.com', state: 'running', message: '' }];
     case 'php_list': return [
       { series: '8.5', version: '8.5.13', default: true, sites: ['shop', 'api'], workers: 4 },
       { series: '8.4', version: '8.4.28', default: false, sites: ['blog'], workers: 4 },

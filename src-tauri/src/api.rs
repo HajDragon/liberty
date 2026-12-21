@@ -144,6 +144,9 @@ impl App {
                 let on: bool = arg(a, "enabled")?;
                 json!(stack.update(|s| s.notifications = on)?)
             }
+            "shares" => json!(stack.shares()),
+            "share_start" => json!(stack.share_start(&name()?)?),
+            "share_stop" => json!(stack.share_stop(&name()?)?),
             "timing" => json!(stack.timing(&name()?, arg(a, "minutes")?)?),
             "dumps" => json!(stack.dumps(&name()?)?),
             "set_dumps" => json!(stack.set_dumps(arg(a, "enabled")?)?),
@@ -180,6 +183,7 @@ impl App {
                     "meilisearch",
                     "rustfs",
                     "composer",
+                    "cloudflared",
                     "node",
                     "go",
                     "laravel",

@@ -243,10 +243,11 @@ fn site_conf(
     nginx_dir: &Path,
     site: &SiteInfo,
     cfg: &Site,
+    share: Option<u16>,
 ) -> Result<String> {
     let host = format!("{}.test", site.name);
-    let mut out = format!("server {{\n    listen 127.0.0.1:{};\n", s.nginx.port);
-    if site.https {
+    let mut out = format!("server {{\n    listen 127.0.0.1:{};\n", share.unwrap_or(s.nginx.port));
+    if share.is_none() && site.https {
         let (crt, key) = certs::site_cert(root, &site.name)?;
         out += &format!(
             "    listen 127.0.0.1:{} ssl;\n    ssl_certificate \"{}\";\n    ssl_certificate_key \"{}\";\n",
@@ -255,16 +256,26 @@ fn site_conf(
             safe_path(&key)?
         );
     }
-    out += &format!("    server_name {host} *.{host};\n");
+    if share.is_some() {
+        // Alone on its port, so it answers to the tunnel's public name, whatever that is.
+        out += "    server_name _;\n    absolute_redirect off;\n";
+    } else {
+        out += &format!("    server_name {host} *.{host};\n");
+    }
     if cfg.port == 0 && site.lang == Lang::Php {
         out += &format!("    root \"{}\";\n", safe_path(&site.root)?);
         out += "    index index.php index.html index.htm;\n    charset utf-8;\n";
         out += &format!(
             "    location / {{\n        try_files $uri $uri/ /index.php$is_args$args;\n        autoindex {};\n    }}\n",
-            on_off(&v["autoindex"])
+            if share.is_some() { "off" } else { on_off(&v["autoindex"]) }
         );
         if let Some(series) = &site.php {
-            out += &php_location(nginx_dir, series, v)?;
+            let mut php = php_location(nginx_dir, series, v)?;
+            if share.is_some() {
+                // The visitor came over https, so links must say so.
+                php = php.replace("fastcgi_pass ", "fastcgi_param HTTPS on;\n        fastcgi_pass ");
+            }
+            out += &php;
         }
         out += "    location ~ /\\.(?!well-known) { deny all; }\n";
     } else {
@@ -280,10 +291,13 @@ fn site_conf(
             // Nginx tries the other loopback address after this; Windows takes 2 s to refuse one.
             out += "    proxy_connect_timeout 300ms;\n";
         }
+        // A dev server refuses names it was not told about.
+        let name = if share.is_some() && cfg.port > 0 { host.as_str() } else { "$host" };
+        let scheme = if share.is_some() { "https" } else { "$scheme" };
         out += &format!(
             "    location / {{\n        proxy_pass http://{upstream};\n        proxy_http_version 1.1;\n        \
-             proxy_set_header Host $host;\n        proxy_set_header X-Forwarded-Host $host;\n        \
-             proxy_set_header X-Forwarded-Proto $scheme;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        \
+             proxy_set_header Host {name};\n        proxy_set_header X-Forwarded-Host $host;\n        \
+             proxy_set_header X-Forwarded-Proto {scheme};\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        \
              proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection $http_connection;\n        \
              proxy_read_timeout {};\n        proxy_buffer_size 64k;\n        proxy_buffers 8 64k;\n    }}\n",
             v["fastcgi_read_timeout"],
@@ -323,6 +337,8 @@ pub struct NginxInput<'a> {
     /// Installed PHP series that need an upstream.
     pub php: &'a [(String, u16)],
     pub default_php: Option<&'a str>,
+    /// Sites to serve once more on a port of their own, for a public address.
+    pub shares: &'a BTreeMap<String, u16>,
 }
 
 /// Write the whole Nginx config set into `out` and return the main file.
@@ -341,7 +357,11 @@ pub fn write_nginx(root: &Root, s: &Settings, input: &NginxInput, out: &Path) ->
         let content = if cfg.takeover && kept.exists() {
             fs::read_to_string(&kept)?
         } else {
-            site_conf(root, s, &v, &nginx_dir, site, &cfg)?
+            let mut conf = site_conf(root, s, &v, &nginx_dir, site, &cfg, None)?;
+            if let Some(&port) = input.shares.get(&site.name) {
+                conf += &site_conf(root, s, &v, &nginx_dir, site, &cfg, Some(port))?;
+            }
+            conf
         };
         write_atomic(&sites_dir.join(format!("{}.conf", site.name)), content)?;
     }
