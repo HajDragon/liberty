@@ -1778,7 +1778,7 @@ dependencies = [
 
 [[package]]
 name = "hosts-helper"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "liberty-core",
 ]
@@ -2364,7 +2364,7 @@ dependencies = [
 
 [[package]]
 name = "liberty"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "liberty-core",
  "liberty-db",
@@ -2379,7 +2379,7 @@ dependencies = [
 
 [[package]]
 name = "liberty-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "liberty-core",
  "serde_json",
@@ -2387,7 +2387,7 @@ dependencies = [
 
 [[package]]
 name = "liberty-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2406,7 +2406,7 @@ dependencies = [
 
 [[package]]
 name = "liberty-db"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "csv",
