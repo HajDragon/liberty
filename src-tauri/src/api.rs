@@ -453,7 +453,7 @@ impl App {
                                 front.push(bin);
                             }
                         }
-                        for exe in [stack.node(), stack.go_exe(), stack.cargo_exe()].into_iter().flatten() {
+                        for exe in [stack.node_for(&path), stack.go_exe(), stack.cargo_exe()].into_iter().flatten() {
                             front.extend(exe.parent().map(PathBuf::from));
                         }
                         let php = series.map(|series| stack.php_env(&series)).transpose()?;

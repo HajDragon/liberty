@@ -904,6 +904,10 @@ impl Stack {
             let installed = dir.join("node_modules").is_dir();
             if self.node().is_none() {
                 add("node", false, "Node", "Node is not on this PC.".into(), Some("Install"));
+            } else if let Some(version) = self.missing_node(dir) {
+                let detail =
+                    format!("This project asks for Node {version}; the default is used. See the Packages screen.");
+                add("node", false, "Node", detail, None);
             }
             let detail = if installed { "Installed." } else { "node_modules/ is missing." };
             add("npm", installed, "JavaScript packages", detail.into(), self.node().is_some().then_some("npm install"));

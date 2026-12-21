@@ -15,6 +15,7 @@ use std::{
     fs,
     net::{TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
+    sync::OnceLock,
     time::Duration,
 };
 
@@ -88,13 +89,81 @@ pub fn stale_hot(dir: &Path) -> bool {
     !reachable
 }
 
+/// The version `.nvmrc` or `.node-version` asks for, such as "22" or "22.3.1".
+/// Names such as `lts/*` or `node` ask for none.
+fn wanted_node(dir: &Path) -> Option<String> {
+    [".nvmrc", ".node-version"].iter().find_map(|file| {
+        let text = fs::read_to_string(dir.join(file)).ok()?;
+        let line = text
+            .trim_start_matches('\u{feff}')
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty() && !l.starts_with('#'))?;
+        let version = line.trim_start_matches('v');
+        let number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        version.split('.').all(number).then(|| version.to_string())
+    })
+}
+
+fn path_node() -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("node.exe")).find(|p| p.is_file())
+}
+
+/// The Node on PATH and its version.
+fn pc_node() -> Option<&'static (PathBuf, String)> {
+    // shortcut: asked once, so a Node installed while Liberty runs is seen after a restart.
+    static FOUND: OnceLock<Option<(PathBuf, String)>> = OnceLock::new();
+    FOUND
+        .get_or_init(|| {
+            let exe = path_node()?;
+            let version = run(crate::util::command(&exe).arg("-v")).ok()?;
+            Some((exe, version.trim().trim_start_matches('v').to_string()))
+        })
+        .as_ref()
+}
+
+/// "22" is satisfied by 22.3.1, and "22.3" by no 22.30.
+fn satisfies(version: &str, wanted: &str) -> bool {
+    version.strip_prefix(wanted).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
 impl Stack {
-    /// node.exe: Liberty's own if installed, otherwise the one on this PC.
+    /// The Node for a project folder: the version it asks for if this PC has it, otherwise `node`.
+    pub fn node_for(&self, dir: &Path) -> Option<PathBuf> {
+        wanted_node(dir).and_then(|wanted| self.node_matching(&wanted)).or_else(|| self.node())
+    }
+
+    /// The version a project asks for and this PC does not have.
+    pub(crate) fn missing_node(&self, dir: &Path) -> Option<String> {
+        wanted_node(dir).filter(|wanted| self.node_matching(wanted).is_none())
+    }
+
+    /// Among Liberty's versions, those of nvm-windows, and the one on PATH.
+    fn node_matching(&self, wanted: &str) -> Option<PathBuf> {
+        let own = catalog::installed(&self.root, "node")
+            .into_iter()
+            .map(|v| (self.root.version_dir("node", &v).join("node.exe"), v));
+        let mut nvm: Vec<(PathBuf, String)> = std::env::var_os("NVM_HOME")
+            .and_then(|home| fs::read_dir(home).ok())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| Some((e.path().join("node.exe"), e.file_name().to_str()?.strip_prefix('v')?.to_string())))
+            .filter(|(exe, _)| exe.is_file())
+            .collect();
+        nvm.sort_by_key(|(_, v)| std::cmp::Reverse(catalog::version_key(v)));
+        let found = own.chain(nvm).find(|(_, v)| satisfies(v, wanted)).map(|(exe, _)| exe);
+        found.or_else(|| pc_node().filter(|(_, v)| satisfies(v, wanted)).map(|(exe, _)| exe.clone()))
+    }
+
+    /// node.exe: the newer of Liberty's and this PC's, so installing an old version for one
+    /// project does not move every other project back to it.
     pub fn node(&self) -> Option<PathBuf> {
-        if let Some(version) = catalog::installed(&self.root, "node").into_iter().next() {
-            return Some(self.root.version_dir("node", &version).join("node.exe"));
+        let Some(own) = catalog::installed(&self.root, "node").into_iter().next() else { return path_node() };
+        match pc_node() {
+            Some((exe, pc)) if catalog::version_key(pc) > catalog::version_key(&own) => Some(exe.clone()),
+            _ => Some(self.root.version_dir("node", &own).join("node.exe")),
         }
-        std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("node.exe")).find(|p| p.is_file())
     }
 
     fn npm_cli(node: &Path) -> Result<PathBuf> {
@@ -106,8 +175,8 @@ impl Stack {
     }
 
     /// PATH and PHP settings for programs run by Node (some call `php artisan`).
-    fn node_env(&self, site: &SiteInfo, node: &Path) -> Result<Vec<(String, String)>> {
-        let mut path: Vec<PathBuf> = node.parent().map(Path::to_path_buf).into_iter().collect();
+    fn node_env(&self, site: &SiteInfo, node: Option<&Path>) -> Result<Vec<(String, String)>> {
+        let mut path: Vec<PathBuf> = node.and_then(Path::parent).map(Path::to_path_buf).into_iter().collect();
         let mut env = Vec::new();
         match &site.php {
             Some(series) => {
@@ -125,8 +194,8 @@ impl Stack {
 
     /// `npm <args>` in the project folder.
     pub(crate) fn npm(&self, site: &SiteInfo, args: &[&str]) -> Result<()> {
-        let node = self.node().context("Node is not installed (Packages screen)")?;
-        let env = self.node_env(site, &node)?;
+        let node = self.node_for(&site.dir).context("Node is not installed (Packages screen)")?;
+        let env = self.node_env(site, Some(&node))?;
         run(crate::util::command(&node).arg(Self::npm_cli(&node)?).args(args).current_dir(&site.dir).envs(env))?;
         Ok(())
     }
@@ -178,7 +247,7 @@ impl Stack {
         }
         let mut cleanup = None;
         let (port, cmd) = if kind == "vite" {
-            let node = self.node().context("Node is not installed (Packages screen)")?;
+            let node = self.node_for(&site.dir).context("Node is not installed (Packages screen)")?;
             if !site.dir.join("node_modules").is_dir() {
                 bail!("install the JavaScript packages first (npm install)");
             }
@@ -191,7 +260,7 @@ impl Stack {
             // Vite gets no certificate: it runs over http on this PC, exactly as `npm run dev` would.
             // Browsers allow that from an https page, while an https Vite is dropped silently (a blank
             // page) by any browser that does not trust Liberty's authority, such as Firefox or Zen.
-            let vars = self.node_env(site, &node)?;
+            let vars = self.node_env(site, Some(&node))?;
             cleanup = Some(site.dir.join("public/hot"));
             let mut cmd = Cmd::new(node, &[]);
             cmd.args = args;
@@ -251,7 +320,7 @@ impl Stack {
             if !site.dir.join("node_modules").is_dir() {
                 bail!("install the JavaScript packages first (npm install)");
             }
-            let node = self.node().context("Node is not installed (Packages screen)")?;
+            let node = self.node_for(&site.dir).context("Node is not installed (Packages screen)")?;
             Cmd::new(node.clone(), &[&Self::npm_cli(&node)?.to_string_lossy(), "run", name])
         } else {
             let tool = if site.lang == Lang::Rust { self.cargo_exe() } else { self.go_exe() };
@@ -269,7 +338,7 @@ impl Stack {
             );
             cmd
         };
-        cmd.env = self.native_env()?;
+        cmd.env = self.native_env(&site.dir)?;
         let port = if kind == "server" { app_port(env) } else { 0 };
         let cleanup = (kind == "vite").then(|| site.dir.join("public/hot"));
         Ok(self.launch_of(site, kind, port, cmd, cleanup))
@@ -317,6 +386,22 @@ mod tests {
             drop(server);
             assert!(stale_hot(&dir), "{url}");
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_project_can_ask_for_a_node_version() {
+        let dir = std::env::temp_dir().join(format!("liberty-nvmrc-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(wanted_node(&dir), None);
+        fs::write(dir.join(".node-version"), "20.1.0\n").unwrap();
+        assert_eq!(wanted_node(&dir).as_deref(), Some("20.1.0"));
+        for (text, found) in [("v22\r\n", Some("22")), ("# ours\n22.3\n", Some("22.3")), ("lts/*", Some("20.1.0"))] {
+            fs::write(dir.join(".nvmrc"), text).unwrap();
+            assert_eq!(wanted_node(&dir).as_deref(), found, "{text}");
+        }
+        assert!(satisfies("22.3.1", "22") && satisfies("22.3.1", "22.3.1"));
+        assert!(!satisfies("22.30.0", "22.3") && !satisfies("24.0.0", "2"));
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -11,8 +11,12 @@ file is kept in `backups\env`). Liberty never changes a project whose `APP_ENV` 
 
 **Processes** runs Vite, the queue, the scheduler and Reverb for each project; they stop
 with Liberty. Vite runs over plain http on this PC, exactly as `npm run dev` would, so no
-browser has to trust a certificate for your scripts. The Node on your PC is used; without
-one, install it on the Packages screen. `.nvmrc` is not read.
+browser has to trust a certificate for your scripts. The newer of Liberty's Node (Packages
+screen) and the one on your PC is used.
+
+A project with `.nvmrc` or `.node-version` (a number such as `22` or `22.3.1`) runs on that
+version if it is installed by Liberty, by nvm-windows, or is the one on your PC. Otherwise the
+default is used and the health check or the dev server output says so. Liberty does not download a version by itself.
 
 Each project also has these tabs:
 
