@@ -256,7 +256,7 @@ fn site_conf(
         );
     }
     out += &format!("    server_name {host} *.{host};\n");
-    if site.lang == Lang::Php {
+    if cfg.port == 0 && site.lang == Lang::Php {
         out += &format!("    root \"{}\";\n", safe_path(&site.root)?);
         out += "    index index.php index.html index.htm;\n    charset utf-8;\n";
         out += &format!(
@@ -269,14 +269,23 @@ fn site_conf(
         out += "    location ~ /\\.(?!well-known) { deny all; }\n";
     } else {
         // The application serves everything itself, including its public folder.
-        let env = fs::read_to_string(site.dir.join(".env")).unwrap_or_default();
+        let upstream = if cfg.port > 0 {
+            // By name, so Nginx tries both ::1 and 127.0.0.1.
+            format!("localhost:{}", cfg.port)
+        } else {
+            let env = fs::read_to_string(site.dir.join(".env")).unwrap_or_default();
+            format!("127.0.0.1:{}", app_port(&env))
+        };
+        if cfg.port > 0 {
+            // Nginx tries the other loopback address after this; Windows takes 2 s to refuse one.
+            out += "    proxy_connect_timeout 300ms;\n";
+        }
         out += &format!(
-            "    location / {{\n        proxy_pass http://127.0.0.1:{};\n        proxy_http_version 1.1;\n        \
+            "    location / {{\n        proxy_pass http://{upstream};\n        proxy_http_version 1.1;\n        \
              proxy_set_header Host $host;\n        proxy_set_header X-Forwarded-Host $host;\n        \
              proxy_set_header X-Forwarded-Proto $scheme;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        \
              proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection $http_connection;\n        \
              proxy_read_timeout {};\n        proxy_buffer_size 64k;\n        proxy_buffers 8 64k;\n    }}\n",
-            app_port(&env),
             v["fastcgi_read_timeout"],
         );
     }

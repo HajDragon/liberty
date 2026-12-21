@@ -51,6 +51,12 @@ While on, PHP, in Liberty's terminals and on your PATH too, loads a small file o
 
 Dumped values are kept in `logs\dumps.jsonl`, and can contain anything your code passed, passwords included. **Clear all** empties it. The file is not shown on the Logs screen or to connected coding agents.
 
+## Sites for your own server
+
+A site can pass its requests to a server of the project's own, such as Next, Nuxt or Django. Under **Sites → Options**, set **Proxy to port** and, if Liberty should start it, the command, for example `npm run dev`. The command runs in the site folder with `PORT` set and the site's PHP and Node on PATH. **Start** and **Output** appear beside the site; the server stops with Liberty. Commands cannot contain quotes; put those in a script file.
+
+Some servers refuse a name they do not know. In Vite add `server: { allowedHosts: ['.test'] }`; in Django add `'.test'` to `ALLOWED_HOSTS`. A server that ignores `PORT` needs the port in its command: `npm run dev -- --port 3000` for Vite, `python manage.py runserver 3000` for Django. Liberty does not install Python; it must be on your PATH. A connected coding agent can start and stop the command you entered, but cannot change it.
+
 ## Updates
 
 Liberty looks for a newer GitHub release when it opens. **Update** in the banner or under

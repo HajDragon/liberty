@@ -69,6 +69,10 @@ pub struct Site {
     /// Extra Nginx lines inside this site's server block.
     pub extra: String,
     pub takeover: bool,
+    /// Pass requests to a server of the project's own on this port instead of serving files; 0 for none.
+    pub port: u16,
+    /// Starts that server, run in the site folder; empty if it is started some other way.
+    pub command: String,
 }
 
 impl Default for Site {
@@ -80,6 +84,8 @@ impl Default for Site {
             https: true,
             extra: String::new(),
             takeover: false,
+            port: 0,
+            command: String::new(),
         }
     }
 }

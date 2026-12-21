@@ -4,7 +4,7 @@ use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
     fs,
-    net::{SocketAddr, TcpListener, TcpStream},
+    net::{Ipv6Addr, SocketAddr, TcpListener, TcpStream},
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
@@ -145,6 +145,12 @@ pub fn tail_file(path: &Path, max_bytes: u64) -> String {
 pub fn port_open(port: u16) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
+}
+
+/// `port_open`, or the same on ::1, where Node's dev servers often listen.
+pub fn loopback_open(port: u16) -> bool {
+    let addr = SocketAddr::from((Ipv6Addr::LOCALHOST, port));
+    port_open(port) || TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
 }
 
 pub fn port_free(port: u16) -> bool {

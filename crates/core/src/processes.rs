@@ -13,6 +13,7 @@ use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use std::{
     fs,
+    io::Write,
     net::{TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
     sync::OnceLock,
@@ -23,14 +24,16 @@ use std::{
 pub struct AppProcess {
     pub kind: &'static str,
     pub label: &'static str,
-    pub command: &'static str,
+    pub command: String,
     pub state: State,
     pub message: String,
     /// Where the Vite dev server says it is listening.
     pub url: Option<String>,
 }
 
-pub(crate) const KINDS: [(&str, &str, &str); 5] = [
+pub(crate) const KINDS: [(&str, &str, &str); 6] = [
+    // The command is the one typed in the site's options.
+    ("dev", "Dev server", ""),
     ("server", "App server", "npm run dev:server"),
     ("vite", "Vite", "npm run dev"),
     ("queue", "Queue", "artisan queue:listen"),
@@ -38,7 +41,7 @@ pub(crate) const KINDS: [(&str, &str, &str); 5] = [
     ("reverb", "Reverb", "artisan reverb:start"),
 ];
 
-/// The kind becomes part of file names and a command line, so only the four exist.
+/// The kind becomes part of file names and a command line, so only the listed ones exist.
 fn known(kind: &str) -> Result<()> {
     if !KINDS.iter().any(|(k, ..)| *k == kind) {
         bail!("unknown process");
@@ -201,6 +204,12 @@ impl Stack {
     }
 
     fn offers(&self, site: &SiteInfo, env: &str, kind: &str) -> bool {
+        if kind == "dev" {
+            return !self.dev_command(&site.name).is_empty();
+        }
+        if !site.laravel {
+            return false;
+        }
         let native = site.lang != Lang::Php;
         match kind {
             "server" => native,
@@ -213,8 +222,21 @@ impl Stack {
         }
     }
 
+    fn dev_command(&self, name: &str) -> String {
+        self.settings().sites.get(name).map(|s| s.command.clone()).unwrap_or_default()
+    }
+
+    /// A Laravel project, or any site with a command of its own.
+    fn runnable(&self, name: &str) -> Result<SiteInfo> {
+        let site = self.sites().into_iter().find(|s| s.name == name).context("no such site")?;
+        if !site.laravel && self.dev_command(name).is_empty() {
+            bail!("{name} has nothing to run");
+        }
+        Ok(site)
+    }
+
     pub fn app_processes(&self, name: &str) -> Result<Vec<AppProcess>> {
-        let site = self.site(name)?;
+        let site = self.runnable(name)?;
         let env = fs::read_to_string(site.dir.join(".env")).unwrap_or_default();
         Ok(KINDS
             .iter()
@@ -225,6 +247,9 @@ impl Stack {
                     .then(|| fs::read_to_string(site.dir.join("public/hot")).ok())
                     .flatten();
                 let command = match (site.lang, kind) {
+                    (_, "dev") => {
+                        return AppProcess { kind, label, command: self.dev_command(name), state, message, url }
+                    }
                     (Lang::Php, _) => command,
                     (_, "vite") => "npm run dev:vite",
                     (_, "queue") => "npm run dev:queue",
@@ -232,7 +257,7 @@ impl Stack {
                     (_, "reverb") => "reverb:start",
                     _ => command,
                 };
-                AppProcess { kind, label, command, state, message, url }
+                AppProcess { kind, label, command: command.to_string(), state, message, url }
             })
             .collect())
     }
@@ -241,6 +266,9 @@ impl Stack {
         let env = fs::read_to_string(site.dir.join(".env")).unwrap_or_default();
         if !self.offers(site, &env, kind) {
             bail!("this project has no {kind} to run");
+        }
+        if kind == "dev" {
+            return self.dev_launch(site);
         }
         if site.lang != Lang::Php {
             return self.native_launch(site, kind, &env);
@@ -288,6 +316,33 @@ impl Stack {
             (port, cmd)
         };
         Ok(self.launch_of(site, kind, port, cmd, cleanup))
+    }
+
+    /// The command from the site's options, with Node and the site's PHP on PATH and `PORT` set.
+    fn dev_launch(&self, site: &SiteInfo) -> Result<Launch> {
+        let cfg = self.settings().sites.get(&site.name).cloned().unwrap_or_default();
+        if crate::util::loopback_open(cfg.port) {
+            bail!("port {} is already in use", cfg.port);
+        }
+        let vars = self.node_env(site, self.node_for(&site.dir).as_deref())?;
+        let shell = std::env::var_os("ComSpec").map_or_else(|| PathBuf::from("cmd.exe"), PathBuf::from);
+        let mut cmd = Cmd::new(shell, &["/d", "/c"]);
+        // shortcut: split on spaces because quotes are refused; paths with spaces need a script file.
+        cmd.args.extend(cfg.command.split_whitespace().map(str::to_string));
+        cmd.env = vars;
+        cmd.env.push(("PORT".into(), cfg.port.to_string()));
+        let launch = self.launch_of(site, "dev", cfg.port, cmd, None);
+        // These sites have no health check, so the output is where this can be said.
+        if let Some(version) = self.missing_node(&site.dir) {
+            let log = fs::OpenOptions::new().create(true).append(true).open(&launch.log);
+            if let Ok(mut log) = log {
+                let _ = writeln!(
+                    log,
+                    "Liberty: Node {version} is not installed (Packages screen); using the default Node."
+                );
+            }
+        }
+        Ok(launch)
     }
 
     fn launch_of(&self, site: &SiteInfo, kind: &str, port: u16, cmd: Cmd, cleanup: Option<PathBuf>) -> Launch {
@@ -346,7 +401,7 @@ impl Stack {
 
     pub fn app_start(&self, name: &str, kind: &str) -> Result<()> {
         known(kind)?;
-        let site = self.site(name)?;
+        let site = self.runnable(name)?;
         let id = id(name, kind);
         if self.services.state(&id).0 == State::Running {
             return Ok(());
@@ -361,7 +416,7 @@ impl Stack {
     }
 
     pub fn app_log(&self, name: &str, kind: &str) -> Result<String> {
-        self.site(name)?;
+        self.runnable(name)?;
         known(kind)?;
         let file = self.root.logs().join(format!("app-{name}-{kind}.log"));
         Ok(without_ansi(&tail_file(&file, 40_000)))

@@ -87,7 +87,7 @@ export async function mock(method: string, args: Record<string, any>): Promise<a
       return null;
     }
     case 'start_all': case 'stop_all': return [];
-    case 'sites': return sites.map((info) => ({ info, config: { path: '', root: '', php: '', https: info.https, extra: '', takeover: false } }));
+    case 'sites': return sites.map((info) => ({ info, config: { path: '', root: '', php: '', https: info.https, extra: '', takeover: false, ...(info.name === 'blog' ? { port: 3000, command: 'npm run dev' } : { port: 0, command: '' }) } }));
     case 'php_list': return [
       { series: '8.5', version: '8.5.13', default: true, sites: ['shop', 'api'], workers: 4 },
       { series: '8.4', version: '8.4.28', default: false, sites: ['blog'], workers: 4 },
@@ -135,7 +135,8 @@ export async function mock(method: string, args: Record<string, any>): Promise<a
     case 'package_search': return [{ name: 'uuid', description: 'Generate and parse UUIDs.', version: '1.19.0', note: '400.0M downloads' }];
     case 'project': return { lang: args.name === 'api' ? 'rust' : 'php', name: args.name, dir: `C:\\liberty\\www\\${args.name}`, version: '12.0.0', requires_php: '^8.3', php: '8.5.13', database: 'mysql', app_url: `https://${args.name}.test`, packages: [], production: false };
     case 'health': return [{ id: 'env', ok: true, title: '.env file', detail: 'Present', fix: null }];
-    case 'env_plan': case 'project_services': case 'app_processes': return [];
+    case 'env_plan': case 'project_services': return [];
+    case 'app_processes': return args.name === 'blog' ? [{ kind: 'dev', label: 'Dev server', command: 'npm run dev', state: 'stopped', message: '' }] : [];
     case 'agents': return { boost: false, connected: false, shared: false, snippet: '{}' };
     default: return null;
   }

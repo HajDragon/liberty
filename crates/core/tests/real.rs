@@ -492,6 +492,96 @@ fn dumps_are_recorded_from_pages_and_scripts() {
     assert!(plain == "done" && !after.enabled && after.entries.is_empty(), "{plain}");
 }
 
+#[test]
+#[ignore]
+fn a_site_passes_requests_to_its_own_command() {
+    let stack = open();
+    install(&stack, "nginx", "1.30.8");
+    install(&stack, "php", "8.5.13");
+    let dir = stack.root.www().join("served");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("router.php"),
+        "<?php echo getenv('PORT'), ' ', $_SERVER['HTTP_HOST'], ' ', $_SERVER['REQUEST_URI'];",
+    )
+    .unwrap();
+    let site = Site {
+        https: false,
+        php: "8.5".into(),
+        port: 18123,
+        command: "php -S [::1]:18123 router.php".into(),
+        ..Site::default()
+    };
+    // Django listens on 127.0.0.1 only and a stock Vite on ::1 only.
+    for address in ["127.0.0.1", "[::1]"] {
+        let command = format!("php -S {address}:18123 router.php");
+        stack.save_site("served", Site { command, ..site.clone() }).unwrap();
+        stack.app_start("served", "dev").unwrap();
+        stack.start("nginx").unwrap();
+        let before = std::time::Instant::now();
+        curl(&["--resolve", "served.test:18080:127.0.0.1", "http://served.test:18080/"]);
+        assert!(before.elapsed() < std::time::Duration::from_millis(1200), "{address}: {:?}", before.elapsed());
+        stack.app_stop("served", "dev").unwrap();
+    }
+    stack.save_site("served", site.clone()).unwrap();
+    assert!(stack.save_site("served", Site { command: "php \"x\"".into(), ..site.clone() }).is_err());
+    assert!(stack.save_site("served", Site { port: 18080, ..site.clone() }).is_err());
+    let started = stack.app_start("served", "dev");
+    let nginx = stack.start("nginx");
+    let page = curl(&["--resolve", "served.test:18080:127.0.0.1", "http://served.test:18080/a?b=1"]);
+    let state = stack.app_processes("served");
+    let stopped = stack.app_stop("served", "dev");
+    let still = util::loopback_open(18123);
+    let stop = stack.stop_all();
+    stack.remove_site("served").unwrap();
+    assert!(stop.is_empty(), "{stop:?}");
+    started.unwrap();
+    nginx.unwrap();
+    stopped.unwrap();
+    assert_eq!(page, "18123 served.test /a?b=1");
+    assert_eq!(state.unwrap().iter().map(|p| p.kind).collect::<Vec<_>>(), ["dev"]);
+    assert!(!still, "the server outlived Stop");
+}
+
+#[test]
+#[ignore]
+fn a_project_runs_on_the_node_it_asks_for() {
+    let stack = open();
+    // A copy of this PC's Node as Liberty's, and a newer folder that would otherwise win.
+    let pc = run_text("node", &["-p", "process.execPath + '|' + process.versions.node"]);
+    let (exe, version) = pc.trim().split_once('|').unwrap();
+    for folder in [version, "99.0.0"] {
+        let bin = stack.root.version_dir("node", folder);
+        fs::create_dir_all(&bin).unwrap();
+        fs::copy(exe, bin.join("node.exe")).unwrap();
+    }
+    let dir = stack.root.www().join("noded");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("server.js"),
+        "require('http').createServer((q, r) => r.end(process.execPath)).listen(process.env.PORT)",
+    )
+    .unwrap();
+    fs::write(dir.join(".nvmrc"), format!("v{}\n", version.split('.').next().unwrap())).unwrap();
+    let site = Site { https: false, port: 18124, command: "node server.js".into(), ..Site::default() };
+    stack.save_site("noded", site).unwrap();
+    let started = stack.app_start("noded", "dev");
+    let used = curl(&["http://localhost:18124/"]);
+    let stopped = stack.app_stop("noded", "dev");
+    stack.remove_site("noded").unwrap();
+    for folder in [version, "99.0.0"] {
+        fs::remove_dir_all(stack.root.version_dir("node", folder)).unwrap();
+    }
+    started.unwrap();
+    stopped.unwrap();
+    assert!(used.contains(&format!("\\node\\{version}\\")), "{used}");
+}
+
+fn run_text(program: &str, args: &[&str]) -> String {
+    let out = std::process::Command::new(program).args(args).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
 fn wait_for(what: &str, seconds: u64, mut done: impl FnMut() -> bool) {
     for _ in 0..seconds * 4 {
         if done() {

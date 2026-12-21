@@ -833,6 +833,26 @@ impl Stack {
         if !sites::inside_folder(&site.root) {
             bail!("the web root must be inside the site folder");
         }
+        if site.port != 0 {
+            let s = self.settings();
+            if site.port == s.nginx.port || site.port == s.https_port {
+                bail!("port {} is Nginx's own; choose the port your server listens on", site.port);
+            }
+        }
+        if !site.command.is_empty() {
+            if site.port == 0 {
+                bail!("give the port the command listens on");
+            }
+            // cmd.exe does not understand the quoting a program argument gets.
+            if site.command.chars().any(|c| c == '"' || c.is_control()) {
+                bail!("the command cannot contain quotes; put them in a script file and run that");
+            }
+        }
+        // A running server was started with the old command or port.
+        let old = self.settings().sites.get(name).cloned().unwrap_or_default();
+        if (old.command, old.port) != (site.command.clone(), site.port) {
+            self.app_stop(name, "dev")?;
+        }
         let name = name.to_string();
         let owned = self.root.custom().join("sites").join(format!("{name}.conf"));
         let generated = self.root.generated().join("nginx/sites").join(format!("{name}.conf"));
@@ -848,6 +868,7 @@ impl Stack {
 
     /// Forget a site's settings. The folder and its files are left alone.
     pub fn remove_site(&self, name: &str) -> Result<()> {
+        self.app_stop(name, "dev")?;
         let key = name.to_string();
         self.apply("nginx", move |s| {
             s.sites.remove(&key);
