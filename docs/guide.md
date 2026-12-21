@@ -102,6 +102,12 @@ if the data matters. Not for SQLite: structure editing, and editing rows of a ta
 without a primary or unique key. Databases on other servers and of production projects are
 not opened.
 
+**Add data source** on a project's Database tab puts its database in the Database tool window of
+PhpStorm and the other JetBrains IDEs, by writing `.idea\dataSources.xml` in a project you have opened in the IDE before. Your
+other data sources stay, the old file is copied to `backups\jetbrains`, and no password is
+written. If the IDE already has a data source for that database, nothing is added. Press it
+again after you change the database in `.env`.
+
 ## Database servers
 
 - **Patch updates.** Before a newer patch release opens a server's data for the first time,

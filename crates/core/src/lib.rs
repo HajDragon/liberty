@@ -10,6 +10,7 @@ pub mod dumps;
 pub mod envfile;
 pub mod extras;
 pub mod hosts;
+mod jetbrains;
 pub mod laravel;
 pub mod mail;
 pub mod native;

@@ -480,6 +480,7 @@ impl App {
             "read_log" => json!(stack.read_log(&name()?)?),
 
             // ---------- database editor ----------
+            "jetbrains_datasource" => json!(stack.jetbrains_datasource(&name()?)?),
             "project_databases" => json!(stack.project_databases()),
             "databases" => json!(self.connect(a)?.databases()?),
             "tables" => {

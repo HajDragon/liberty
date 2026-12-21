@@ -582,6 +582,37 @@ fn run_text(program: &str, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+#[test]
+#[ignore]
+fn the_ide_gets_the_projects_database() {
+    let stack = open();
+    let dir = stack.root.www().join("ided");
+    fs::create_dir_all(dir.join("database")).unwrap();
+    fs::write(dir.join("artisan"), "").unwrap();
+    fs::write(dir.join("composer.json"), r#"{"require":{"laravel/framework":"^12"}}"#).unwrap();
+    fs::write(dir.join(".env"), "APP_ENV=local\nDB_CONNECTION=sqlite\n").unwrap();
+    fs::write(dir.join("database/database.sqlite"), "").unwrap();
+    let file = dir.join(".idea/dataSources.xml");
+    let unopened = stack.jetbrains_datasource("ided");
+    fs::create_dir_all(dir.join(".idea")).unwrap();
+    let added = stack.jetbrains_datasource("ided");
+    let again = stack.jetbrains_datasource("ided");
+    let sqlite = fs::read_to_string(&file).unwrap_or_default();
+    let port = stack.settings().port("mysql");
+    let env = format!("APP_ENV=local\nDB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_PORT={port}\nDB_DATABASE=shop\nDB_USERNAME=root\nDB_PASSWORD=not-written\n");
+    fs::write(dir.join(".env"), env).unwrap();
+    let changed = stack.jetbrains_datasource("ided");
+    let mysql = fs::read_to_string(&file).unwrap_or_default();
+    fs::remove_dir_all(&dir).unwrap();
+    assert!(unopened.is_err(), "it made .idea itself");
+    added.unwrap();
+    again.unwrap();
+    changed.unwrap();
+    assert!(sqlite.contains("jdbc:sqlite:$PROJECT_DIR$/database/database.sqlite<"), "{sqlite}");
+    assert!(mysql.contains(&format!("jdbc:mysql://127.0.0.1:{port}/shop?user=root<")), "{mysql}");
+    assert!(mysql.matches("<data-source ").count() == 1 && !mysql.contains("not-written"), "{mysql}");
+}
+
 fn wait_for(what: &str, seconds: u64, mut done: impl FnMut() -> bool) {
     for _ in 0..seconds * 4 {
         if done() {
