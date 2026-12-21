@@ -146,7 +146,10 @@ impl Stack {
             .current_dir(&www)
             .env("PATH", path)
             .envs(env.vars)
-            .env("COMPOSER_HOME", self.root.data().join("composer"));
+            .env("COMPOSER_HOME", self.root.data().join("composer"))
+            // Starter kits ask which sign-in features to keep; nobody can answer, so without
+            // this their setup waits forever. It takes the kit's defaults: all of them.
+            .env("SHELL_VERBOSITY", "-1");
         if let Err(e) = run(&mut cmd) {
             // The CLI created this folder in this call, so removing it is safe.
             let _ = fs::remove_dir_all(www.join(name));

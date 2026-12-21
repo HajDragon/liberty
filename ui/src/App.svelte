@@ -130,8 +130,11 @@
       </section>
     {/if}
     {#if app.overview?.hosts_pending}
+      {@const missing = app.overview.hosts_missing}
       <section class="glass card row between banner" role="alert">
-        <span class="grow"><b class="warn">!</b> Some <code>.test</code> addresses are not in the hosts file yet, so those sites will not load.</span>
+        <span class="grow"><b class="warn">!</b>
+          {#if missing.length}<b>{missing.join(', ')}</b>: not in the hosts file yet, so {missing.length === 1 ? 'this site' : 'these sites'} will not load.
+          {:else}The hosts file still lists sites that are gone.{/if}</span>
         <button class="primary" disabled={app.busy.hosts} onclick={() => act('hosts', () => api('sync_hosts'), 'Hosts file updated')}>Update hosts file</button>
       </section>
     {/if}

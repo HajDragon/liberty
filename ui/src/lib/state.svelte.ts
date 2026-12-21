@@ -7,7 +7,7 @@ export type Service = {
 export type SiteInfo = { name: string; dir: string; root: string; php: string | null; https: boolean; in_www: boolean; laravel: boolean; lang: 'php' | 'rust' | 'go' };
 export type Overview = {
   version: string; root: string; appearance: string; background: string; autostart: boolean; php_in_path: boolean; http_port: number; https_port: number;
-  services: Service[]; sites: SiteInfo[]; hosts_pending: boolean; vc_runtime: boolean;
+  services: Service[]; sites: SiteInfo[]; hosts_pending: boolean; hosts_missing: string[]; vc_runtime: boolean;
 };
 
 export const app = $state({

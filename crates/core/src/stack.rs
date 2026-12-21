@@ -857,6 +857,13 @@ impl Stack {
         hosts::out_of_date(&hosts::system_path(), &self.host_names())
     }
 
+    /// The sites whose addresses are not in the hosts file, by project name.
+    pub fn hosts_missing(&self) -> Vec<String> {
+        let listed = hosts::current(&std::fs::read_to_string(hosts::system_path()).unwrap_or_default());
+        let missing = self.host_names().into_iter().filter(|name| !listed.contains(name));
+        missing.map(|name| name.trim_end_matches(".test").to_string()).collect()
+    }
+
     /// Runs the helper as administrator; Windows asks the user first.
     pub fn sync_hosts(&self, helper: &Path) -> Result<()> {
         if !helper.exists() {

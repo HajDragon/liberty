@@ -77,6 +77,7 @@ impl App {
             "services": self.stack.status(),
             "sites": self.stack.sites(),
             "hosts_pending": self.stack.hosts_pending(),
+            "hosts_missing": self.stack.hosts_missing(),
             "vc_runtime": util::vc_runtime(),
         }))
     }
