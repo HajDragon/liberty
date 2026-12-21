@@ -13,14 +13,14 @@
   </picture>
 </p>
 
-> **Early version (0.1.2).** It works for daily Laravel and PHP development, but read
+> **Early version (0.2.0).** It works for daily Laravel and PHP development, but read
 > [Known limits](#known-limits) before relying on it for data you cannot lose.
 
 ## What you get
 
 - **Sites.** Every folder in `www` becomes `name.test`, with its own certificate. Folders
-  elsewhere can be added. New PHP, static, Laravel, Symfony or WordPress projects take one
-  form.
+  elsewhere can be added. New PHP, static, Laravel (in PHP, Rust or Go), Symfony or WordPress
+  projects take one form.
 - **PHP.** Versions 8.0 to 8.6 side by side, chosen per site, with extension switches and
   settings.
 - **Databases.** MySQL by default, MariaDB or PostgreSQL if you prefer. Browse and edit
@@ -29,6 +29,9 @@
 - **Laravel.** Health checks with fix buttons, `.env` changes shown before they are
   written, Vite, queue, scheduler and Reverb, logs, caught mail, migrations with
   snapshots, Artisan and failed jobs.
+- **Laravel Rust and Laravel Go (beta).** The same screen creates, runs and manages them:
+  health, processes, logs, commands, build and test, and a package browser for Cargo and
+  Go modules. PHP projects get the same browser for Composer.
 - **Extras.** Redis, Meilisearch, S3-compatible storage (RustFS) and Mailpit.
 - **Coding agents.** A small MCP server lets an agent see health, logs and mail and start
   servers, without delete or restore rights.
@@ -53,7 +56,7 @@ Closing the window keeps Liberty in the tray. **Quit** there stops everything.
 
 ## Your first Laravel site
 
-1. On **Sites**, create a project of type Laravel and call it `shop`, or add the folder of
+1. On **Sites**, create a project of type Laravel, pick PHP, call it `shop`, or add the folder of
    an existing project.
 2. Choose **Update hosts file** on the Dashboard, so `shop.test` opens in your browser.
 3. On **Sites**, choose **Trust it**, so HTTPS shows no warning. Windows asks you first.
@@ -119,6 +122,9 @@ to keep first.**
 
 - Windows only. No installer and no automatic updates.
 - Not yet tested: adding PHP to PATH and the tray menu.
+- Laravel Rust and Laravel Go are betas, so a new release of theirs can break something
+  here. Neither sends mail over SMTP yet, so Mailpit cannot catch it. Rust needs
+  [rustup](https://rustup.rs) and the Microsoft C++ build tools.
 - Xdebug and the Redis extension are the only extensions Liberty can download, and there is no download for PHP 8.6 yet.
 
 ## Build from source

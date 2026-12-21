@@ -4,7 +4,7 @@ use crate::{
     catalog, certs, envfile,
     laravel::requires,
     services::State,
-    sites::SiteInfo,
+    sites::{Lang, SiteInfo},
     util::{run, write_atomic},
     Stack,
 };
@@ -153,7 +153,7 @@ impl Stack {
         let env = fs::read_to_string(site.dir.join(".env")).unwrap_or_default();
         let services = [
             ("redis", "Redis", "Cache, sessions and queues", uses_redis(&env)),
-            ("meilisearch", "Meilisearch", "Full-text search with Laravel Scout", uses_meilisearch(&env)),
+            ("meilisearch", "Meilisearch", "Full-text search", uses_meilisearch(&env)),
             (
                 "rustfs",
                 "RustFS",
@@ -170,7 +170,12 @@ impl Stack {
                 used,
                 installed: self.version(id).is_some(),
                 running: self.services.state(id).0 == State::Running,
-                missing: packages_for(id).iter().copied().filter(|p| !requires(&site.dir, p)).collect(),
+                // Only Composer packages are added this way.
+                missing: packages_for(id)
+                    .iter()
+                    .copied()
+                    .filter(|p| site.lang == Lang::Php && !requires(&site.dir, p))
+                    .collect(),
             })
             .collect())
     }
@@ -184,7 +189,7 @@ impl Stack {
             bail!("APP_ENV is production; Liberty does not change this project");
         }
         let missing: Vec<&str> = packages_for(id).iter().copied().filter(|p| !requires(&site.dir, p)).collect();
-        if missing.is_empty() {
+        if missing.is_empty() || site.lang != Lang::Php {
             return Ok(());
         }
         self.install_composer()?;

@@ -5,7 +5,7 @@
 
   type Job = { id: string; queue: string; name: string; attempts: number; running: boolean };
   type Failed = { id: string; queue: string; name: string; error: string; at: string };
-  type Queue = { connection: string; driver: string; waiting: number; pending: Job[]; failed_total: number; failed: Failed[]; errors: string[] };
+  type Queue = { connection: string; driver: string; waiting: number; pending: Job[]; failed_total: number; failed: Failed[]; errors: string[]; text?: string };
 
   let { name }: { name: string } = $props();
 
@@ -52,6 +52,20 @@
 
 {#if !queue}
   {#if !problem}<p class="muted">Reading the queue…</p>{/if}
+{:else if queue.text !== undefined}
+  <section class="glass card col">
+    <div class="row between">
+      <h2>Failed jobs</h2>
+      <div class="row">
+        <button disabled={app.busy.laravel} onclick={() => run('once')}>Run one job</button>
+        <button onclick={() => run('retry_all')}>Retry all</button>
+        <button class="danger" onclick={() => run('flush')}>Delete failed</button>
+        <button class="danger" onclick={() => run('clear')}>Clear waiting</button>
+      </div>
+    </div>
+    <pre class="out">{queue.text.trim() || 'No failed jobs.'}</pre>
+    <span class="muted small">To retry or delete one job, use queue:retry or queue:forget on the Commands tab.</span>
+  </section>
 {:else}
   {#each queue.errors as error}<section class="glass card"><p class="warn">{error}</p><p class="muted small">If a table is missing, run the migrations on the Database tab.</p></section>{/each}
 
@@ -114,5 +128,6 @@
 
 <style>
   h2 { margin: 0; }
+  .out { max-height: 45vh; overflow: auto; user-select: text; }
   .error { overflow-wrap: anywhere; user-select: text; }
 </style>

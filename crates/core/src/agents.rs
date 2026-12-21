@@ -113,6 +113,9 @@ impl Stack {
             bail!("{} is missing", cli.display());
         }
         self.keep(name, dir)?;
+        if boost && site.lang != crate::sites::Lang::Php {
+            bail!("Boost is for PHP projects");
+        }
         if boost && !requires(dir, BOOST) {
             let series = site.php.as_deref().context("install PHP first")?;
             self.install_composer()?;

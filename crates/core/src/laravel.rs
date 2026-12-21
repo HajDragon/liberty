@@ -4,9 +4,10 @@ use crate::{
     catalog, certs, config, envfile,
     extras::{bucket_name, uses_meilisearch, uses_redis, uses_s3, S3_ACCESS_KEY},
     hosts,
+    native::{effective_env, is_production},
     processes::stale_hot,
     services::State,
-    sites::SiteInfo,
+    sites::{Lang, SiteInfo},
     util::{command, run, stamp, tail, write_atomic},
     Stack,
 };
@@ -26,6 +27,7 @@ const NOTABLE: [&str; 7] = ["reverb", "horizon", "scout", "octane", "telescope",
 #[derive(Serialize)]
 pub struct Project {
     pub name: String,
+    pub lang: Lang,
     pub dir: PathBuf,
     pub version: String,
     pub requires_php: String,
@@ -118,10 +120,11 @@ pub fn requires(dir: &Path, package: &str) -> bool {
 
 /// App key and port Nginx should pass WebSocket connections to.
 pub fn reverb_route(dir: &Path) -> Option<(String, u16)> {
-    if !requires(dir, "laravel/reverb") {
+    let env = fs::read_to_string(dir.join(".env")).ok()?;
+    // Rust and Go have no composer.json to say so; their .env does.
+    if !requires(dir, "laravel/reverb") && envfile::get(&env, "BROADCAST_CONNECTION").as_deref() != Some("reverb") {
         return None;
     }
-    let env = fs::read_to_string(dir.join(".env")).ok()?;
     let key = envfile::get(&env, "REVERB_APP_KEY")?;
     // It goes into the Nginx config, so nothing but letters and digits.
     (!key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric())).then(|| (key, reverb_port(&env)))
@@ -285,10 +288,6 @@ pub fn plan(env: &str, p: &Provides) -> Vec<Change> {
     out
 }
 
-pub fn is_project(dir: &Path) -> bool {
-    dir.join("artisan").is_file()
-}
-
 fn json(path: &Path) -> Value {
     fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)
 }
@@ -383,7 +382,7 @@ impl Stack {
 
     pub(crate) fn site(&self, name: &str) -> Result<SiteInfo> {
         let site = self.sites().into_iter().find(|s| s.name == name).context("no such site")?;
-        if !is_project(&site.dir) {
+        if !site.laravel {
             bail!("{name} is not a Laravel project");
         }
         Ok(site)
@@ -411,6 +410,23 @@ impl Stack {
     pub fn project(&self, name: &str) -> Result<Project> {
         let site = self.site(name)?;
         let env = fs::read_to_string(site.dir.join(".env")).unwrap_or_default();
+        if site.lang != Lang::Php {
+            let installed = crate::registry::installed(site.lang, &site.dir);
+            let framework = if site.lang == Lang::Rust { "laravel-rust" } else { "go.laravel.com" };
+            let env = effective_env(site.lang, &env);
+            return Ok(Project {
+                lang: site.lang,
+                version: installed.iter().find(|p| p.name == framework).map(|p| p.version.clone()).unwrap_or_default(),
+                requires_php: String::new(),
+                php: String::new(),
+                database: driver(&env),
+                app_url: envfile::get(&env, "APP_URL").unwrap_or_default(),
+                packages: Vec::new(),
+                production: is_production(site.lang, &env),
+                name: site.name,
+                dir: site.dir,
+            });
+        }
         let composer = json(&site.dir.join("composer.json"));
         let packages = NOTABLE
             .iter()
@@ -418,6 +434,7 @@ impl Stack {
             .map(|p| p.to_string())
             .collect();
         Ok(Project {
+            lang: site.lang,
             version: Self::laravel_version(&site.dir),
             requires_php: composer["require"]["php"].as_str().unwrap_or_default().into(),
             php: site.php.clone().unwrap_or_default(),
@@ -501,6 +518,9 @@ impl Stack {
                 bail!("unknown database {driver}");
             }
         }
+        if site.lang != Lang::Php {
+            return self.native_env_plan(&site, &env, switch);
+        }
         let target = switch.map(str::to_string).unwrap_or_else(|| driver(&env));
         let database = match self.engine(&target, &env) {
             Some(engine) if self.version(engine).is_some() => {
@@ -538,12 +558,16 @@ impl Stack {
         ))
     }
 
-    fn reverb(&self, site: &SiteInfo, env: &str) -> Result<Reverb> {
+    pub(crate) fn reverb(&self, site: &SiteInfo, env: &str) -> Result<Reverb> {
         // The same values every time for this install, so the preview matches what is written.
         let derive = |label: &str| self.derived(&format!("{}{label}", site.name));
         // Each Reverb project gets its own port unless .env already names one.
-        let others: Vec<String> =
-            self.sites().into_iter().filter(|s| requires(&s.dir, "laravel/reverb")).map(|s| s.name).collect();
+        let others: Vec<String> = self
+            .sites()
+            .into_iter()
+            .filter(|s| reverb_route(&s.dir).is_some() || requires(&s.dir, "laravel/reverb"))
+            .map(|s| s.name)
+            .collect();
         let position = others.iter().position(|n| *n == site.name).unwrap_or(0) as u16;
         let port = envfile::get(env, "REVERB_SERVER_PORT").and_then(|p| p.parse().ok()).unwrap_or(8080 + position);
         let s = self.settings();
@@ -555,9 +579,10 @@ impl Stack {
     /// Write the chosen keys. The previous file is copied to backups/env first.
     pub fn env_apply(&self, name: &str, switch: Option<&str>, keys: &[String]) -> Result<()> {
         let changes = self.env_plan(name, switch)?;
-        let file = self.site(name)?.dir.join(".env");
+        let site = self.site(name)?;
+        let file = site.dir.join(".env");
         let before = fs::read_to_string(&file)?;
-        if envfile::get(&before, "APP_ENV").as_deref() == Some("production") {
+        if is_production(site.lang, &before) {
             bail!("APP_ENV is production; Liberty does not change this file");
         }
         let after = changes
@@ -576,9 +601,16 @@ impl Stack {
             backup = folder.join(format!("{name}-{}-{n}.env", stamp()));
         }
         write_atomic(&backup, &before)?;
+        // Rust and Go need the driver of the new database built in; do that first, so a failure leaves .env as it was.
+        if site.lang != Lang::Php && keys.iter().any(|k| k == "DATABASE_URL") {
+            let url = envfile::get(&after, "DATABASE_URL").and_then(|u| crate::native::parse_url(&u));
+            if let Some(url) = url {
+                self.native_use_driver(&site, url.driver)?;
+            }
+        }
         write_atomic(&file, after)?;
-        // The WebSocket route in Nginx follows the key and port in .env.
-        if requires(&self.site(name)?.dir, "laravel/reverb") {
+        // The port Nginx passes to and the WebSocket route follow .env.
+        if site.lang != Lang::Php || requires(&site.dir, "laravel/reverb") {
             self.refresh_sites()?;
         }
         Ok(())
@@ -624,9 +656,11 @@ impl Stack {
 
     /// The SQLite file a project's .env names, if it is a real file inside the project.
     pub fn project_sqlite(&self, name: &str) -> Result<PathBuf> {
-        let dir = self.site(name)?.dir;
-        let env = fs::read_to_string(dir.join(".env")).context("this project has no .env")?;
-        if envfile::get(&env, "APP_ENV").as_deref() == Some("production") {
+        let site = self.site(name)?;
+        let env = fs::read_to_string(site.dir.join(".env")).context("this project has no .env")?;
+        let env = effective_env(site.lang, &env);
+        let dir = site.dir;
+        if is_production(site.lang, &env) {
             bail!("APP_ENV is production, so Liberty does not open its database");
         }
         if driver(&env) != "sqlite" || envfile::get(&env, "DB_URL").is_some_and(|u| !u.is_empty()) {
@@ -646,11 +680,12 @@ impl Stack {
     pub fn project_databases(&self) -> Vec<ProjectDatabase> {
         let one = |site: SiteInfo| {
             let env = fs::read_to_string(site.dir.join(".env")).unwrap_or_default();
+            let env = effective_env(site.lang, &env);
             let found: Result<(String, String, String)> = (|| {
                 if env.is_empty() {
                     bail!("this project has no .env");
                 }
-                if envfile::get(&env, "APP_ENV").as_deref() == Some("production") {
+                if is_production(site.lang, &env) {
                     bail!("APP_ENV is production, so Liberty does not open its database");
                 }
                 if driver(&env) == "sqlite" {
@@ -681,6 +716,9 @@ impl Stack {
 
     pub fn health(&self, name: &str) -> Result<Vec<Check>> {
         let site = self.site(name)?;
+        if site.lang != Lang::Php {
+            return self.native_health(&site);
+        }
         let dir = &site.dir;
         let file = fs::read_to_string(dir.join(".env")).ok();
         let env = file.clone().unwrap_or_else(|| fs::read_to_string(dir.join(".env.example")).unwrap_or_default());
@@ -912,6 +950,9 @@ impl Stack {
     /// Repairs by name; nothing else can be run through here.
     pub fn fix(&self, name: &str, id: &str) -> Result<()> {
         let site = self.site(name)?;
+        if site.lang != Lang::Php {
+            return self.native_fix(&site, id);
+        }
         let dir = site.dir.clone();
         let env = fs::read_to_string(dir.join(".env")).unwrap_or_default();
         let series = site.php.clone().context("install PHP first")?;
@@ -1016,8 +1057,7 @@ impl Stack {
 
     pub fn migration_status(&self, name: &str) -> Result<String> {
         let site = self.site(name)?;
-        let series = site.php.context("install PHP first")?;
-        run(self.php_in(&series, &site.dir)?.args(["artisan", "migrate:status", "--no-interaction", "--no-ansi"]))
+        run(self.artisan_in(&site)?.args(["migrate:status", "--no-interaction"]))
     }
 }
 

@@ -17,7 +17,7 @@ const services = [
   service('mailpit', 'Mailpit', '1.34.1', 8025, 'stopped'),
 ];
 const site = (name: string, php: string, https = true, in_www = true) => ({
-  name, php, https, in_www, laravel: name === 'shop', dir: `C:\\liberty\\www\\${name}`, root: `C:\\liberty\\www\\${name}${name === 'shop' ? '\\public' : ''}`,
+  name, php, https, in_www, laravel: name === 'shop' || name === 'api', lang: name === 'api' ? 'rust' : 'php', dir: `C:\\liberty\\www\\${name}`, root: `C:\\liberty\\www\\${name}${name === 'shop' ? '\\public' : ''}`,
 });
 const sites = [site('shop', '8.5'), site('blog', '8.4'), site('api', '8.5', false, false)];
 
@@ -77,7 +77,7 @@ export async function mock(method: string, args: Record<string, any>): Promise<a
       .map((name, i) => ({ name, enabled: i % 4 !== 0, builtin: name === 'bcmath', custom: false, download: false }));
     case 'extension_info': return `${args.name}\n\n${args.name} support => enabled`;
     case 'php_directives': return { memory_limit: '512M', 'date.timezone': 'UTC', display_errors: '1', max_input_vars: '1000' };
-    case 'project_kinds': return ['php', 'static', 'laravel', 'symfony', 'wordpress'];
+    case 'project_kinds': return ['php', 'static', 'laravel-php', 'laravel-rust', 'laravel-go', 'symfony', 'wordpress'];
     case 'ca_status': return { trusted: false, path: 'C:\\liberty\\data\\ca\\ca.crt' };
     case 'schema': return options;
     case 'config': return { values: args.id === 'nginx' ? { gzip: 'on' } : {}, port: services.find((s) => s.id === args.id)?.port, takeover: false, has_password: false };
@@ -111,7 +111,10 @@ export async function mock(method: string, args: Record<string, any>): Promise<a
     case 'backup': return 'C:\\liberty\\data\\backups\\shop.sql';
     case 'project_databases': case 'snapshots': case 'artisan_commands': return [];
     case 'migration_status': return 'Migration name ........ Ran';
-    case 'project': return { name: args.name, dir: `C:\\liberty\\www\\${args.name}`, version: '12.0.0', requires_php: '^8.3', php: '8.5.13', database: 'mysql', app_url: `https://${args.name}.test`, packages: [], production: false };
+    case 'tasks': return [{ id: 'test', label: 'Test', command: 'cargo test' }, { id: 'build', label: 'Build', command: 'cargo build' }];
+    case 'project_packages': return { lang: args.name === 'api' ? 'rust' : 'php', installed: [{ name: 'laravel-rust', version: '0.4.0', dev: false }, { name: 'serde', version: '1.0.229', dev: false }], recommended: [{ name: 'reqwest', purpose: 'HTTP client', dev: false }, { name: 'insta', purpose: 'Snapshot tests', dev: true }] };
+    case 'package_search': return [{ name: 'uuid', description: 'Generate and parse UUIDs.', version: '1.19.0', note: '400.0M downloads' }];
+    case 'project': return { lang: args.name === 'api' ? 'rust' : 'php', name: args.name, dir: `C:\\liberty\\www\\${args.name}`, version: '12.0.0', requires_php: '^8.3', php: '8.5.13', database: 'mysql', app_url: `https://${args.name}.test`, packages: [], production: false };
     case 'health': return [{ id: 'env', ok: true, title: '.env file', detail: 'Present', fix: null }];
     case 'env_plan': case 'project_services': case 'app_processes': return [];
     case 'agents': return { boost: false, connected: false, shared: false, snippet: '{}' };

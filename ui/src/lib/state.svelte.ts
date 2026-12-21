@@ -4,7 +4,7 @@ export type Service = {
   id: string; label: string; state: 'stopped' | 'starting' | 'running' | 'stopping' | 'failed';
   version: string; port: number; enabled: boolean; installed: boolean; pid: number | null; message: string;
 };
-export type SiteInfo = { name: string; dir: string; root: string; php: string | null; https: boolean; in_www: boolean; laravel: boolean };
+export type SiteInfo = { name: string; dir: string; root: string; php: string | null; https: boolean; in_www: boolean; laravel: boolean; lang: 'php' | 'rust' | 'go' };
 export type Overview = {
   root: string; appearance: string; background: string; autostart: boolean; php_in_path: boolean; http_port: number; https_port: number;
   services: Service[]; sites: SiteInfo[]; hosts_pending: boolean; vc_runtime: boolean;

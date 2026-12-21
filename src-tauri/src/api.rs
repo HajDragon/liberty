@@ -145,6 +145,8 @@ impl App {
                     "rustfs",
                     "composer",
                     "node",
+                    "go",
+                    "laravel",
                 ] {
                     for version in catalog::installed(&stack.root, service) {
                         if !rows.iter().any(|r| r["service"] == service && r["version"] == version.as_str()) {
@@ -317,6 +319,31 @@ impl App {
                 self.stopping.lock().unwrap_or_else(|e| e.into_inner()).insert(arg(a, "run")?);
                 Value::Null
             }
+            // ---------- a project's packages and tasks ----------
+            "project_packages" => json!(stack.packages_of(&name()?)?),
+            "package_search" => json!(stack.package_search(&name()?, &arg::<String>(a, "query")?)?),
+            "package_command" | "package_run" => {
+                let (action, package): (String, String) = (arg(a, "action")?, arg(a, "package")?);
+                let version = arg::<Option<String>>(a, "version")?.unwrap_or_default();
+                let dev = arg::<Option<bool>>(a, "dev")?.unwrap_or(false);
+                if method == "package_command" {
+                    return Ok(json!(stack.package_command(&name()?, &action, &package, &version, dev)?));
+                }
+                let run: String = arg(a, "run")?;
+                let stopping = || self.stopping.lock().unwrap_or_else(|e| e.into_inner());
+                let result =
+                    stack.package_change(&name()?, (&action, &package, &version, dev), &|| stopping().contains(&run));
+                stopping().remove(&run);
+                json!(result?)
+            }
+            "tasks" => json!(stack.tasks(&name()?)?),
+            "task_run" => {
+                let run: String = arg(a, "run")?;
+                let stopping = || self.stopping.lock().unwrap_or_else(|e| e.into_inner());
+                let result = stack.task_run(&name()?, &id()?, &|| stopping().contains(&run));
+                stopping().remove(&run);
+                json!(result?)
+            }
             "queue" => json!(stack.queue(&name()?)?),
             "queue_action" => {
                 json!(stack.queue_action(&name()?, &id()?, &arg::<Option<String>>(a, "job")?.unwrap_or_default())?)
@@ -392,8 +419,8 @@ impl App {
                                 front.push(bin);
                             }
                         }
-                        if let Some(node) = stack.node().and_then(|n| n.parent().map(PathBuf::from)) {
-                            front.push(node);
+                        for exe in [stack.node(), stack.go_exe(), stack.cargo_exe()].into_iter().flatten() {
+                            front.extend(exe.parent().map(PathBuf::from));
                         }
                         let php = series.map(|series| stack.php_env(&series)).transpose()?;
                         let (rest, vars) = match php {

@@ -2,14 +2,15 @@
 
 use crate::{
     catalog,
-    sites::valid_name,
+    sites::{valid_name, Lang},
     util::{run, write_atomic},
     Stack,
 };
 use anyhow::{bail, Context, Result};
 use std::fs;
 
-pub const KINDS: [&str; 5] = ["php", "static", "laravel", "symfony", "wordpress"];
+/// A Laravel project always names its language.
+pub const KINDS: [&str; 7] = ["php", "static", "laravel-php", "laravel-rust", "laravel-go", "symfony", "wordpress"];
 
 impl Stack {
     pub fn create_project(&self, name: &str, kind: &str) -> Result<()> {
@@ -26,7 +27,11 @@ impl Stack {
                 &dir.join("index.html"),
                 format!("<!doctype html>\n<meta charset=\"utf-8\">\n<title>{name}</title>\n<h1>{name}.test</h1>\n"),
             )?,
-            "laravel" => self.composer_create(name, "laravel/laravel")?,
+            // "laravel" is what 0.1 called it.
+            "laravel" | "laravel-php" => self.composer_create(name, "laravel/laravel")?,
+            // These write their own .env and reload Nginx.
+            "laravel-rust" => return self.create_native(name, Lang::Rust),
+            "laravel-go" => return self.create_native(name, Lang::Go),
             "symfony" => self.composer_create(name, "symfony/skeleton")?,
             "wordpress" => {
                 let package = catalog::packages()
@@ -39,7 +44,7 @@ impl Stack {
             _ => bail!("unknown project type {kind}"),
         }
         self.refresh_sites()?;
-        if kind == "laravel" {
+        if kind.starts_with("laravel") {
             self.set_app_url(name)?;
         }
         Ok(())

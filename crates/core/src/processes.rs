@@ -3,8 +3,9 @@
 use crate::{
     catalog, envfile,
     laravel::{requires, reverb_port},
+    native::app_port,
     services::{Cmd, Launch, State},
-    sites::SiteInfo,
+    sites::{Lang, SiteInfo},
     util::{run, tail_file},
     Stack,
 };
@@ -28,7 +29,8 @@ pub struct AppProcess {
     pub url: Option<String>,
 }
 
-const KINDS: [(&str, &str, &str); 4] = [
+pub(crate) const KINDS: [(&str, &str, &str); 5] = [
+    ("server", "App server", "npm run dev:server"),
     ("vite", "Vite", "npm run dev"),
     ("queue", "Queue", "artisan queue:listen"),
     ("schedule", "Scheduler", "artisan schedule:work"),
@@ -47,10 +49,14 @@ fn id(name: &str, kind: &str) -> String {
     format!("app:{name}:{kind}")
 }
 
-fn dev_script(dir: &Path) -> Option<String> {
+fn script(dir: &Path, name: &str) -> Option<String> {
     let text = fs::read_to_string(dir.join("package.json")).ok()?;
     let json: serde_json::Value = serde_json::from_str(&text).ok()?;
-    json["scripts"]["dev"].as_str().map(str::to_string)
+    json["scripts"][name].as_str().map(str::to_string)
+}
+
+fn dev_script(dir: &Path) -> Option<String> {
+    script(dir, "dev")
 }
 
 pub(crate) fn without_ansi(text: &str) -> String {
@@ -126,9 +132,13 @@ impl Stack {
     }
 
     fn offers(&self, site: &SiteInfo, env: &str, kind: &str) -> bool {
+        let native = site.lang != Lang::Php;
         match kind {
+            "server" => native,
+            "vite" if native => script(&site.dir, "dev:vite").is_some(),
             "vite" => dev_script(&site.dir).is_some(),
             "queue" => envfile::get(env, "QUEUE_CONNECTION").as_deref() != Some("sync"),
+            "reverb" if native => envfile::get(env, "BROADCAST_CONNECTION").as_deref() == Some("reverb"),
             "reverb" => requires(&site.dir, "laravel/reverb"),
             _ => true,
         }
@@ -145,6 +155,14 @@ impl Stack {
                 let url = (kind == "vite" && state == State::Running)
                     .then(|| fs::read_to_string(site.dir.join("public/hot")).ok())
                     .flatten();
+                let command = match (site.lang, kind) {
+                    (Lang::Php, _) => command,
+                    (_, "vite") => "npm run dev:vite",
+                    (_, "queue") => "npm run dev:queue",
+                    (_, "schedule") => "schedule:work",
+                    (_, "reverb") => "reverb:start",
+                    _ => command,
+                };
                 AppProcess { kind, label, command, state, message, url }
             })
             .collect())
@@ -154,6 +172,9 @@ impl Stack {
         let env = fs::read_to_string(site.dir.join(".env")).unwrap_or_default();
         if !self.offers(site, &env, kind) {
             bail!("this project has no {kind} to run");
+        }
+        if site.lang != Lang::Php {
+            return self.native_launch(site, kind, &env);
         }
         let mut cleanup = None;
         let (port, cmd) = if kind == "vite" {
@@ -197,7 +218,11 @@ impl Stack {
             cmd.env.push(("PATH".into(), php.path.to_string_lossy().into_owned()));
             (port, cmd)
         };
-        Ok(Launch {
+        Ok(self.launch_of(site, kind, port, cmd, cleanup))
+    }
+
+    fn launch_of(&self, site: &SiteInfo, kind: &str, port: u16, cmd: Cmd, cleanup: Option<PathBuf>) -> Launch {
+        Launch {
             processes: vec![(port, cmd)],
             cwd: site.dir.clone(),
             log: self.root.logs().join(format!("app-{}-{kind}.log", site.name)),
@@ -207,7 +232,47 @@ impl Stack {
             stop: None,
             careful: false,
             cleanup,
-        })
+        }
+    }
+
+    /// Rust and Go: the project's own `npm run dev:*` scripts, so code changes reload as with `laravel dev`.
+    fn native_launch(&self, site: &SiteInfo, kind: &str, env: &str) -> Result<Launch> {
+        let production = envfile::get(env, "APP_ENV").is_none_or(|e| e == "production");
+        if production && kind != "vite" {
+            bail!("APP_ENV is production; Liberty does not run this project's processes");
+        }
+        let name = match kind {
+            "server" => "dev:server",
+            "queue" => "dev:queue",
+            "vite" => "dev:vite",
+            _ => "",
+        };
+        let mut cmd = if !name.is_empty() && script(&site.dir, name).is_some() {
+            if !site.dir.join("node_modules").is_dir() {
+                bail!("install the JavaScript packages first (npm install)");
+            }
+            let node = self.node().context("Node is not installed (Packages screen)")?;
+            Cmd::new(node.clone(), &[&Self::npm_cli(&node)?.to_string_lossy(), "run", name])
+        } else {
+            let tool = if site.lang == Lang::Rust { self.cargo_exe() } else { self.go_exe() };
+            let start: &[&str] = if site.lang == Lang::Rust { &["run", "--quiet", "--"] } else { &["run", "."] };
+            let mut cmd = Cmd::new(tool.context("the toolchain is not installed")?, start);
+            cmd.args.push(
+                match kind {
+                    "server" => "serve",
+                    "queue" => "queue:work",
+                    "schedule" => "schedule:work",
+                    "reverb" => "reverb:start",
+                    _ => bail!("this project has no {kind} to run"),
+                }
+                .into(),
+            );
+            cmd
+        };
+        cmd.env = self.native_env()?;
+        let port = if kind == "server" { app_port(env) } else { 0 };
+        let cleanup = (kind == "vite").then(|| site.dir.join("public/hot"));
+        Ok(self.launch_of(site, kind, port, cmd, cleanup))
     }
 
     pub fn app_start(&self, name: &str, kind: &str) -> Result<()> {
@@ -256,8 +321,8 @@ mod tests {
     }
 
     #[test]
-    fn only_the_four_processes_exist() {
-        assert!(known("vite").is_ok());
+    fn only_the_listed_processes_exist() {
+        assert!(known("vite").is_ok() && known("server").is_ok());
         assert!(known("../x").is_err() && known("serve").is_err());
     }
 

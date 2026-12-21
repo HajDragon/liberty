@@ -13,7 +13,7 @@
   </picture>
 </p>
 
-> **Vroege versie (0.1.2).** Geschikt voor dagelijks ontwikkelen met Laravel en PHP, maar lees
+> **Vroege versie (0.2.0).** Geschikt voor dagelijks ontwikkelen met Laravel en PHP, maar lees
 > eerst de [bekende beperkingen](#known-limits) voordat je erop vertrouwt voor gegevens die je
 > niet kwijt mag raken. De app zelf is in het Engels; daarom staan knoppen hieronder in het Engels.
 
@@ -30,6 +30,10 @@
 - **Laravel.** Statuscontroles met herstelknoppen, `.env`-wijzigingen die je ziet voordat ze worden
   opgeslagen, Vite, queue, scheduler en Reverb, logs, onderschepte mail, migraties met snapshots,
   Artisan en mislukte jobs.
+- **Laravel Rust en Laravel Go (bèta).** Hetzelfde scherm maakt, draait en beheert ze, met een
+  pakketbrowser voor Cargo en Go-modules (en voor Composer). Beide zijn bèta's en kunnen nog geen
+  mail via SMTP versturen, dus Mailpit vangt die niet op. Rust vereist rustup en de Microsoft C++
+  build tools.
 - **Extra's.** Redis, Meilisearch, S3-compatibele opslag (RustFS) en Mailpit.
 - **Codeeragents.** Een kleine MCP-server laat een agent de status, logs en mail bekijken en servers
   starten, zonder rechten om te verwijderen of terug te zetten.

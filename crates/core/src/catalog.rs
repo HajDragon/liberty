@@ -51,6 +51,8 @@ pub fn main_exe(service: &str) -> &'static str {
         "rustfs" => "rustfs.exe",
         "composer" => "composer.phar",
         "node" => "node.exe",
+        "go" => "bin/go.exe",
+        "laravel" => "laravel.exe",
         _ => "missing",
     }
 }

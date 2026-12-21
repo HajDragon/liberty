@@ -6,7 +6,7 @@
   type Snapshot = { id: string; time: number; engine: string; database: string; branch: string; label: string; automatic: boolean; bytes: number; other_branch: boolean };
   type Ran = { ok: boolean; output: string; snapshot: string | null };
 
-  let { name, production }: { name: string; production: boolean } = $props();
+  let { name, production, native = false }: { name: string; production: boolean; native?: boolean } = $props();
 
   let output = $state('');
   let snapshots = $state<Snapshot[]>([]);
@@ -86,9 +86,9 @@
     <div class="row">
       {#if step}<span class="muted small" role="status">{step}…</span>{/if}
       <button disabled={!!step} onclick={() => { step = 'Reading migrations'; status(); }}>Status</button>
-      <button disabled={!!step || production} onclick={() => run('pretend', 'Preview')}>Preview SQL</button>
+      {#if !native}<button disabled={!!step || production} onclick={() => run('pretend', 'Preview')}>Preview SQL</button>{/if}
       <button disabled={!!step || production} onclick={() => run('seed', 'Seed')}>Seed</button>
-      <button disabled={!!step || production} onclick={() => run('rollback', 'Roll back')}>Roll back</button>
+      {#if !native}<button disabled={!!step || production} onclick={() => run('rollback', 'Roll back')}>Roll back</button>{/if}
       <button class="danger" disabled={!!step || production} onclick={() => run('fresh', 'Fresh')}>Fresh and seed</button>
       <button class="primary" disabled={!!step || production} onclick={() => run('migrate', 'Migrate')}>Migrate</button>
     </div>

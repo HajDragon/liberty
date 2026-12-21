@@ -33,6 +33,28 @@ offered but left unticked. Redis on Windows is a community build. PHP 8.6 has no
 extension yet. A Meilisearch update starts with an empty index: run
 `php artisan scout:import` again.
 
+## Laravel Rust and Laravel Go
+
+Choose **Laravel** for a new project and then the language; an existing folder is recognised
+from its `Cargo.toml` or `go.mod`. Liberty downloads Go and the Laravel CLI itself. Rust
+comes from [rustup](https://rustup.rs), with the Microsoft C++ build tools.
+
+These projects serve themselves: Nginx passes `name.test` to the port in `SERVER_PORT`, so
+start **App server** under **Processes**. The first build takes minutes. The processes run
+the project's own `npm run dev:*` scripts, which rebuild when code changes.
+
+They name their database in one `DATABASE_URL`. Switching it in the `.env` card also adds
+the driver to `Cargo.toml` or `bootstrap/app.go`. Snapshots of SQLite files use PHP, so
+install a PHP version before migrating a SQLite project.
+
+- **Commands:** the project's own list, plus **Test**, **Build**, **Format** and **Lint**.
+- **Logs:** `storage/logs` and what the running processes printed.
+- **Packages:** search, add, update and remove. The exact command is shown before it runs.
+
+Not there: rolling back or previewing migrations from the Database tab, and catching mail
+(neither framework has an SMTP mailer). Coding agents connect to Liberty's own tools;
+Laravel Boost is for PHP.
+
 ## Your projects' databases
 
 The **Database** screen lists each Laravel project with the database its `.env` names, and

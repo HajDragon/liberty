@@ -2,8 +2,9 @@
 
 use crate::{
     catalog, certs,
+    native::app_port,
     settings::{Settings, Site, Values},
-    sites::SiteInfo,
+    sites::{Lang, SiteInfo},
     util::{slashes, write_atomic, Root},
 };
 use anyhow::{bail, Context, Result};
@@ -251,16 +252,30 @@ fn site_conf(
         );
     }
     out += &format!("    server_name {host} *.{host};\n");
-    out += &format!("    root \"{}\";\n", safe_path(&site.root)?);
-    out += "    index index.php index.html index.htm;\n    charset utf-8;\n";
-    out += &format!(
-        "    location / {{\n        try_files $uri $uri/ /index.php$is_args$args;\n        autoindex {};\n    }}\n",
-        on_off(&v["autoindex"])
-    );
-    if let Some(series) = &site.php {
-        out += &php_location(nginx_dir, series, v)?;
+    if site.lang == Lang::Php {
+        out += &format!("    root \"{}\";\n", safe_path(&site.root)?);
+        out += "    index index.php index.html index.htm;\n    charset utf-8;\n";
+        out += &format!(
+            "    location / {{\n        try_files $uri $uri/ /index.php$is_args$args;\n        autoindex {};\n    }}\n",
+            on_off(&v["autoindex"])
+        );
+        if let Some(series) = &site.php {
+            out += &php_location(nginx_dir, series, v)?;
+        }
+        out += "    location ~ /\\.(?!well-known) { deny all; }\n";
+    } else {
+        // The application serves everything itself, including its public folder.
+        let env = fs::read_to_string(site.dir.join(".env")).unwrap_or_default();
+        out += &format!(
+            "    location / {{\n        proxy_pass http://127.0.0.1:{};\n        proxy_http_version 1.1;\n        \
+             proxy_set_header Host $host;\n        proxy_set_header X-Forwarded-Host $host;\n        \
+             proxy_set_header X-Forwarded-Proto $scheme;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        \
+             proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection $http_connection;\n        \
+             proxy_read_timeout {};\n        proxy_buffer_size 64k;\n        proxy_buffers 8 64k;\n    }}\n",
+            app_port(&env),
+            v["fastcgi_read_timeout"],
+        );
     }
-    out += "    location ~ /\\.(?!well-known) { deny all; }\n";
     if let Some((key, port)) = site.laravel.then(|| crate::laravel::reverb_route(&site.dir)).flatten() {
         out += &format!(
             "    location = /app/{key} {{\n        proxy_pass http://127.0.0.1:{port};\n        proxy_http_version 1.1;\n        \

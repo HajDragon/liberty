@@ -8,6 +8,33 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+/// What a Laravel project is written in.
+#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Lang {
+    #[default]
+    Php,
+    Rust,
+    Go,
+}
+
+/// The Laravel flavour a folder holds, if any.
+pub fn detect(dir: &Path) -> Option<Lang> {
+    if dir.join("artisan").is_file() {
+        return Some(Lang::Php);
+    }
+    let read = |file: &str| fs::read_to_string(dir.join(file)).unwrap_or_default();
+    let cargo: toml::Table = read("Cargo.toml").parse().unwrap_or_default();
+    if cargo.get("dependencies").and_then(|d| d.get("laravel-rust")).is_some() {
+        return Some(Lang::Rust);
+    }
+    let go = read("go.mod").lines().any(|line| {
+        let mut words = line.split_whitespace().skip_while(|w| *w == "require");
+        words.next() == Some("go.laravel.com")
+    });
+    go.then_some(Lang::Go)
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct SiteInfo {
     pub name: String,
@@ -20,6 +47,8 @@ pub struct SiteInfo {
     /// Inside www/ (true) or added by hand (false).
     pub in_www: bool,
     pub laravel: bool,
+    /// Which Laravel; `Php` for every other site too.
+    pub lang: Lang,
 }
 
 /// One DNS label: lower-case letters, digits and inner dashes.
@@ -116,12 +145,16 @@ pub fn list(root: &Root, settings: &Settings, installed_php: &[String]) -> Vec<S
                 .map(|v| crate::catalog::series("php", v))
                 .find(|s| *s == cfg.php)
                 .or_else(|| default.clone());
+            let found = detect(&dir);
+            let lang = found.unwrap_or_default();
             SiteInfo {
-                laravel: crate::laravel::is_project(&dir),
+                laravel: found.is_some(),
+                lang,
                 name,
                 dir,
                 root: web_root,
-                php,
+                // Rust and Go apps serve themselves.
+                php: php.filter(|_| lang == Lang::Php),
                 https: cfg.https,
                 in_www,
             }
@@ -166,5 +199,23 @@ mod tests {
         for bad in ["..", "public/../..", "/etc", r"\Windows", r"C:\Windows", "C:public"] {
             assert!(!inside_folder(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn tells_the_three_laravels_apart() {
+        let dir = std::env::temp_dir().join(format!("liberty-lang-{}", std::process::id()));
+        let write = |file: &str, text: &str| {
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(file), text).unwrap();
+            detect(&dir)
+        };
+        assert_eq!(write("artisan", ""), Some(Lang::Php));
+        assert_eq!(write("Cargo.toml", "[dependencies]\nlaravel-rust = \"0.4\"\n"), Some(Lang::Rust));
+        assert_eq!(write("Cargo.toml", "[dependencies]\nserde = \"1\"\n"), None);
+        assert_eq!(write("go.mod", "module app\n\nrequire go.laravel.com v0.4.0\n"), Some(Lang::Go));
+        assert_eq!(write("go.mod", "module app\n\nrequire (\n\tgo.laravel.com v0.4.0\n)\n"), Some(Lang::Go));
+        assert_eq!(write("go.mod", "module go.laravel.com\n"), None);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
