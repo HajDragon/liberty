@@ -42,6 +42,8 @@
   const fixable = $derived(checks.some((c) => c.fix && [...AUTO, 'server', 'web'].includes(c.id)));
   const chosen = $derived(changes.filter((c) => c.selected).map((c) => c.key));
   const problems = $derived(checks.filter((c) => !c.ok).length);
+  // What needs attention comes first; the sort keeps the order within each half.
+  const sorted = $derived([...checks].sort((a, b) => Number(a.ok) - Number(b.ok)));
 
   $effect(() => {
     if (!projects.includes(name)) name = projects[0] ?? '';
@@ -327,7 +329,7 @@
         </div>
       </div>
       <ul>
-        {#each checks as c (c.id)}
+        {#each sorted as c (c.id)}
           <li>
             <span class={c.ok ? 'ok' : 'warn'} aria-label={c.ok ? 'OK' : 'Needs attention'}>{c.ok ? '✓' : '!'}</span>
             <span class="grow"><b>{c.title}</b><br /><span class="muted small">{c.detail}</span></span>

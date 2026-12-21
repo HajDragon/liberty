@@ -16,7 +16,9 @@ use tauri::{
 async fn api(app: AppHandle, state: State<'_, Arc<App>>, method: String, args: Value) -> Result<Value, String> {
     let state = state.inner().clone();
     // Server control and queries block, so keep them off the UI thread.
-    tauri::async_runtime::spawn_blocking(move || {
+    let handle = app.clone();
+    let updating = method == "update_install";
+    let result = tauri::async_runtime::spawn_blocking(move || {
         state
             .call(&method, &args, &|event| {
                 let _ = app.emit("progress", event);
@@ -24,7 +26,11 @@ async fn api(app: AppHandle, state: State<'_, Arc<App>>, method: String, args: V
             .map_err(|e| format!("{e:#}"))
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    if updating && result.is_ok() {
+        shut_down(handle, true);
+    }
+    result
 }
 
 fn exe_dir() -> PathBuf {
@@ -39,13 +45,18 @@ fn show(app: &AppHandle) {
     }
 }
 
-fn quit(app: AppHandle) {
+/// Stop the servers, then quit, or start again as the freshly installed version.
+fn shut_down(app: AppHandle, restart: bool) {
     std::thread::spawn(move || {
         let state = app.state::<Arc<App>>().inner().clone();
         // A database that will not stop cleanly is left running rather than killed.
         state.stack.stop_all();
         liberty_core::control::close(&state.stack.root);
-        app.exit(0);
+        if restart {
+            app.request_restart();
+        } else {
+            app.exit(0);
+        }
     });
 }
 
@@ -96,7 +107,7 @@ fn main() {
                         "stop" => {
                             std::thread::spawn(move || state.stack.stop_all());
                         }
-                        "quit" => quit(app.clone()),
+                        "quit" => shut_down(app.clone(), false),
                         _ => {}
                     }
                 })

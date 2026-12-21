@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { api, native, onProgress } from './lib/api';
-  import { app, go, refresh } from './lib/state.svelte';
+  import { act, app, checkUpdate, go, installUpdate, refresh } from './lib/state.svelte';
   import { downloads } from './lib/downloads.svelte';
   import Modal from './lib/Modal.svelte';
   import Palette from './lib/Palette.svelte';
@@ -67,7 +67,9 @@
     onProgress((p) => (downloads[`${p.service} ${p.version}`] = p.total ? p.done / p.total : 0));
     refresh();
     const timer = setInterval(() => document.visibilityState === 'visible' && refresh(), 2500);
-    return () => { clearInterval(timer); dark.removeEventListener('change', change); };
+    checkUpdate();
+    const updates = setInterval(() => checkUpdate(), 6 * 60 * 60 * 1000);
+    return () => { clearInterval(updates); clearInterval(timer); dark.removeEventListener('change', change); };
   });
 
   const running = $derived(app.overview?.services.filter((s) => s.state === 'running').length ?? 0);
@@ -119,6 +121,20 @@
   </nav>
 
   <main>
+    {#if app.update?.newer && !app.updateDismissed}
+      <section class="glass card row between banner" role="status">
+        <span class="grow">Liberty {app.update.latest} is released. Do you want to update?
+          {#if app.busy.update}<span class="muted small">Downloading {Math.round((downloads[`liberty ${app.update.latest}`] ?? 0) * 100)}%</span>{/if}</span>
+        <button class="primary" disabled={app.busy.update} onclick={installUpdate}>Update</button>
+        <button class="ghost" aria-label="Close" title="Close" onclick={() => (app.updateDismissed = true)}>✕</button>
+      </section>
+    {/if}
+    {#if app.overview?.hosts_pending}
+      <section class="glass card row between banner" role="alert">
+        <span class="grow"><b class="warn">!</b> Some <code>.test</code> addresses are not in the hosts file yet, so those sites will not load.</span>
+        <button class="primary" disabled={app.busy.hosts} onclick={() => act('hosts', () => api('sync_hosts'), 'Hosts file updated')}>Update hosts file</button>
+      </section>
+    {/if}
     {#if !app.overview}
       <p class="muted">Loading…</p>
     {:else if app.page === 'dashboard'}<Dashboard />
@@ -161,6 +177,7 @@
 {/if}
 
 <style>
+  .banner { position: sticky; top: 0; z-index: 2; margin-bottom: 12px; backdrop-filter: blur(20px); }
   .backdrop { position: fixed; inset: 0; z-index: -1; background-color: var(--tint); background-size: cover; background-position: center; overflow: hidden; }
   .backdrop i { position: absolute; border-radius: 50%; filter: blur(80px); animation: drift 28s ease-in-out infinite alternate; }
   .backdrop i:nth-child(1) { width: 46vw; height: 46vw; left: -10vw; top: -16vw; background: var(--blob-a); }

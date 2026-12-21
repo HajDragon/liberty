@@ -98,12 +98,6 @@
     </div>
   </header>
 
-  {#if app.overview?.hosts_pending}
-    <section class="glass card row between">
-      <span class="grow">Some <code>.test</code> names are not in the hosts file yet.</span>
-      <button disabled={app.busy.hosts} onclick={() => act('hosts', () => api('sync_hosts'), 'Hosts file updated')}>Update hosts file</button>
-    </section>
-  {/if}
 
   {#if ca}
     <section class="glass card row between">

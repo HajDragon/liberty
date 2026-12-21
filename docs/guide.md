@@ -33,6 +33,12 @@ offered but left unticked. Redis on Windows is a community build. PHP 8.6 has no
 extension yet. A Meilisearch update starts with an empty index: run
 `php artisan scout:import` again.
 
+## Updates
+
+Liberty looks for a newer GitHub release when it opens. **Update** in the banner or under
+**Preferences** downloads it, checks its SHA-256, moves the old programs to `backups` and
+restarts.
+
 ## New Laravel projects
 
 A new PHP project asks what `laravel new` asks: a starter kit or not, the frontend (Blade,

@@ -57,7 +57,8 @@ const grid = (columns: string[], data: (string | null)[][]) => ({ columns, rows:
 export async function mock(method: string, args: Record<string, any>): Promise<any> {
   switch (method) {
     case 'overview':
-      return { root: 'C:\\liberty', appearance, background, vc_runtime: true, autostart: true, php_in_path: false, http_port: 80, https_port: 443, services, sites, hosts_pending: true };
+      return { version: '0.2.0', root: 'C:\\liberty', appearance, background, vc_runtime: true, autostart: true, php_in_path: false, http_port: 80, https_port: 443, services, sites, hosts_pending: true };
+    case 'update_check': return { latest: '9.9.9', newer: true };
     case 'set_appearance': appearance = args.appearance; return null;
     case 'set_background': background = args.id; return null;
     case 'set_photo': photo = args.data; background = photo ? 'custom' : ''; return null;

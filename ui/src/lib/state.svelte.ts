@@ -6,7 +6,7 @@ export type Service = {
 };
 export type SiteInfo = { name: string; dir: string; root: string; php: string | null; https: boolean; in_www: boolean; laravel: boolean; lang: 'php' | 'rust' | 'go' };
 export type Overview = {
-  root: string; appearance: string; background: string; autostart: boolean; php_in_path: boolean; http_port: number; https_port: number;
+  version: string; root: string; appearance: string; background: string; autostart: boolean; php_in_path: boolean; http_port: number; https_port: number;
   services: Service[]; sites: SiteInfo[]; hosts_pending: boolean; vc_runtime: boolean;
 };
 
@@ -20,6 +20,8 @@ export const app = $state({
   toasts: [] as { id: number; text: string; bad: boolean }[],
   dialog: null as null | Dialog,
   busy: {} as Record<string, boolean>,
+  update: null as { latest: string; newer: boolean } | null,
+  updateDismissed: false,
   /** The user's own background picture, once loaded. */
   photo: '',
 });
@@ -92,4 +94,25 @@ export function bytes(n: number): string {
   const units = ['B', 'KB', 'MB', 'GB'];
   const i = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
   return `${(n / 1024 ** i).toFixed(i ? 1 : 0)} ${units[i]}`;
+}
+
+/** Quiet by default: being offline is not worth an error on every start. */
+export async function checkUpdate(loud = false) {
+  try {
+    app.update = await api('update_check');
+  } catch (e) {
+    if (loud) toast(String(e).replace(/^Error: /, ''), true);
+  }
+}
+
+export async function installUpdate() {
+  const version = app.update!.latest;
+  const ok = await ask({
+    title: `Update to Liberty ${version}?`,
+    body: 'Liberty downloads it from GitHub, stops the running servers and restarts. The old programs are kept in the backups folder.',
+    confirm: 'Update',
+  });
+  if (ok === null) return;
+  // Stays busy until the restart takes the window with it.
+  if (await act('update', () => api('update_install'), 'Restarting…')) app.busy.update = true;
 }
