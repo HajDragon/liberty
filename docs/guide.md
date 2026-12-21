@@ -57,6 +57,13 @@ A site can pass its requests to a server of the project's own, such as Next, Nux
 
 Some servers refuse a name they do not know. In Vite add `server: { allowedHosts: ['.test'] }`; in Django add `'.test'` to `ALLOWED_HOSTS`. A server that ignores `PORT` needs the port in its command: `npm run dev -- --port 3000` for Vite, `python manage.py runserver 3000` for Django. Liberty does not install Python; it must be on your PATH. A connected coding agent can start and stop the command you entered, but cannot change it.
 
+## Notifications
+
+Liberty shows a Windows notification when a server or project process fails, and when Mailpit
+catches mail. **Preferences** turns them off and has a **Test** button. If the test shows
+nothing, check that Windows notifications and Do not disturb allow it. Liberty registers its
+name under `HKCU\Software\Classes\AppUserModelId` the first time it shows one.
+
 ## Updates
 
 Liberty looks for a newer GitHub release when it opens. **Update** in the banner or under

@@ -57,7 +57,7 @@ const grid = (columns: string[], data: (string | null)[][]) => ({ columns, rows:
 export async function mock(method: string, args: Record<string, any>): Promise<any> {
   switch (method) {
     case 'overview':
-      return { version: '0.2.0', root: 'C:\\liberty', appearance, background, vc_runtime: true, autostart: true, php_in_path: false, http_port: 80, https_port: 443, services, sites, hosts_pending: true, hosts_missing: ['shop', 'api'] };
+      return { version: '0.2.0', root: 'C:\\liberty', appearance, background, vc_runtime: true, autostart: true, notifications: true, php_in_path: false, http_port: 80, https_port: 443, services, sites, hosts_pending: true, hosts_missing: ['shop', 'api'] };
     case 'set_timing': case 'set_dumps': case 'dumps_clear': return null;
     case 'dumps': {
       const at = Date.now() / 1000;

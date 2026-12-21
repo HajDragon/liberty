@@ -75,6 +75,13 @@
       <span>Start enabled services when Liberty opens</span>
       <Toggle checked={o.autostart} label="Start services on open" onchange={(v) => act('auto', () => api('set_autostart', { enabled: v }))} />
     </div>
+    <div class="row between">
+      <span>Windows notifications when something fails or mail is caught</span>
+      <div class="row">
+        <button class="tiny" disabled={!o.notifications} onclick={() => act('toast', () => api('test_notification'))}>Test</button>
+        <Toggle checked={o.notifications} label="Notifications" onchange={(v) => act('notify', () => api('set_notifications', { enabled: v }))} />
+      </div>
+    </div>
     <p class="muted small">Closing the window keeps Liberty in the tray. Choose Quit there to stop everything.</p>
   </section>
 

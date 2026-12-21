@@ -3,18 +3,27 @@
 mod api;
 
 use api::App;
-use liberty_core::Stack;
+use liberty_core::{notices::Notices, Stack};
 use serde_json::Value;
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Once},
+    time::Duration,
+};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, State, WindowEvent,
 };
+use tauri_plugin_notification::NotificationExt;
 
 #[tauri::command]
 async fn api(app: AppHandle, state: State<'_, Arc<App>>, method: String, args: Value) -> Result<Value, String> {
     let state = state.inner().clone();
+    if method == "test_notification" {
+        notify(&app, &state, "Liberty", "Notifications work.");
+        return Ok(Value::Null);
+    }
     // Server control and queries block, so keep them off the UI thread.
     let handle = app.clone();
     let updating = method == "update_install";
@@ -31,6 +40,12 @@ async fn api(app: AppHandle, state: State<'_, Arc<App>>, method: String, args: V
         shut_down(handle, true);
     }
     result
+}
+
+fn notify(app: &AppHandle, state: &App, title: &str, body: &str) {
+    static REGISTERED: Once = Once::new();
+    REGISTERED.call_once(|| state.stack.register_notifications(&app.config().identifier));
+    let _ = app.notification().builder().title(title).body(body).show();
 }
 
 fn exe_dir() -> PathBuf {
@@ -85,6 +100,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(state.clone())
         .invoke_handler(tauri::generate_handler![api])
         .setup(move |app| {
@@ -135,6 +151,18 @@ fn main() {
             std::thread::spawn(move || loop {
                 watcher.stack.services.tick();
                 std::thread::sleep(Duration::from_secs(2));
+            });
+            // Its own thread: a slow Mailpit must not delay restarting a crashed worker.
+            let teller = state.clone();
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let mut seen = Notices::default();
+                loop {
+                    for notice in teller.stack.notices(&mut seen) {
+                        notify(&handle, &teller, &notice.title, &notice.body);
+                    }
+                    std::thread::sleep(Duration::from_secs(2));
+                }
             });
             if state.stack.settings().autostart {
                 let starter = state.clone();

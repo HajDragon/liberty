@@ -164,6 +164,13 @@ impl Supervisor {
         self.lock().keys().cloned().collect()
     }
 
+    /// Everything that stopped on its own or did not start, with why.
+    pub fn failed(&self) -> Vec<(String, String)> {
+        let procs = self.lock();
+        let failed = procs.iter().filter(|(_, p)| p.state == State::Failed);
+        failed.map(|(id, p)| (id.clone(), p.message.clone())).collect()
+    }
+
     pub fn state(&self, id: &str) -> (State, String, Option<u32>) {
         match self.lock().get(id) {
             Some(p) => (p.state, p.message.clone(), p.pid.or_else(|| p.children.first().map(|c| c.1.id()))),

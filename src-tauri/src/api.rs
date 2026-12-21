@@ -71,6 +71,7 @@ impl App {
             "appearance": s.appearance,
             "background": s.background,
             "autostart": s.autostart,
+            "notifications": s.notifications,
             "php_in_path": s.php_in_path,
             "http_port": s.nginx.port,
             "https_port": s.https_port,
@@ -138,6 +139,10 @@ impl App {
             "set_autostart" => {
                 let on: bool = arg(a, "enabled")?;
                 json!(stack.update(|s| s.autostart = on)?)
+            }
+            "set_notifications" => {
+                let on: bool = arg(a, "enabled")?;
+                json!(stack.update(|s| s.notifications = on)?)
             }
             "timing" => json!(stack.timing(&name()?, arg(a, "minutes")?)?),
             "dumps" => json!(stack.dumps(&name()?)?),

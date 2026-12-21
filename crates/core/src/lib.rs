@@ -14,6 +14,7 @@ mod jetbrains;
 pub mod laravel;
 pub mod mail;
 pub mod native;
+pub mod notices;
 pub mod php;
 pub mod processes;
 pub mod projects;

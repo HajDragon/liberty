@@ -104,6 +104,8 @@ pub struct Settings {
     pub timing: bool,
     /// Record dump() and dd() calls, for the Dumps tab.
     pub dumps: bool,
+    /// Windows notifications for failed programs and caught mail.
+    pub notifications: bool,
     pub https_port: u16,
     pub php_default: String,
     pub nginx: Server,
@@ -131,6 +133,7 @@ impl Default for Settings {
             php_in_path: false,
             timing: true,
             dumps: false,
+            notifications: true,
             https_port: 443,
             php_default: String::new(),
             nginx: server(true, 80),
