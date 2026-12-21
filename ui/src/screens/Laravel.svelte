@@ -268,13 +268,16 @@
 <div class="col">
   <header class="row between">
     <div><h1>Laravel</h1><p class="muted small">Everything for your projects in one place.</p></div>
-    {#if projects.length}
-      <div class="segmented" role="tablist" aria-label="Project">
-        {#each projects as p}
-          <button role="tab" aria-selected={name === p} class:on={name === p} disabled={busy} onclick={() => (name = p)}>{p}</button>
-        {/each}
-      </div>
-    {/if}
+    <div class="row">
+      {#if projects.length}
+        <div class="segmented" role="tablist" aria-label="Project">
+          {#each projects as p}
+            <button role="tab" aria-selected={name === p} class:on={name === p} disabled={busy} onclick={() => (name = p)}>{p}</button>
+          {/each}
+        </div>
+      {/if}
+      <button class="primary" onclick={() => go('sites', 'new-laravel')}>+ New project</button>
+    </div>
   </header>
 
   {#if !projects.length}

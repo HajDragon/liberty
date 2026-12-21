@@ -25,7 +25,14 @@
       toast(String(e), true);
     }
   }
-  onMount(load);
+  onMount(() => {
+    // The Laravel screen's "New project" button lands here.
+    if (app.focus === 'new-laravel') {
+      project = { name: '', kind: 'laravel', lang: '' };
+      app.focus = '';
+    }
+    load();
+  });
 
   const open = (what: string, name?: string) => act('open', () => api('open', { what, name }));
 
