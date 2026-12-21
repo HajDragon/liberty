@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import Brand from '../lib/Brand.svelte';
   import { api } from '../lib/api';
   import { act, app, ask, go, toast } from '../lib/state.svelte';
   import Modal from '../lib/Modal.svelte';
@@ -377,6 +378,7 @@
           {#each services as s (s.id)}
             <li>
               <span class={s.running ? 'ok' : s.used ? 'warn' : 'muted'} aria-label={s.running ? 'running' : 'stopped'}>{!s.running && s.used ? '!' : '●'}</span>
+              <Brand name={s.id} />
               <span class="grow">
                 <b>{s.label}</b> <span class="muted small">{s.running ? 'running' : s.installed ? 'stopped' : 'not installed'}{s.used ? ' · used by this project' : ''}</span><br />
                 <span class="muted small">{s.purpose}</span>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '../lib/api';
+  import Brand from '../lib/Brand.svelte';
   import { act, app, go, toast, type Service } from '../lib/state.svelte';
   import { downloads, install, installing } from '../lib/downloads.svelte';
   import Toggle from '../lib/Toggle.svelte';
@@ -81,7 +82,7 @@
       {#if s.installed}
         <article class="glass card col service {s.state}">
           <div class="row between">
-            <div class="row"><i class="dot" aria-hidden="true"></i><h2>{s.label}</h2></div>
+            <div class="row"><i class="dot" aria-hidden="true"></i><Brand name={s.id.split(':')[0]} /><h2>{s.label}</h2></div>
             {#if !s.id.startsWith('php:')}
               <Toggle checked={s.enabled} label="Include {s.label} in Start all" onchange={(v) => act(s.id, () => api('enable', { id: s.id, enabled: v }))} />
             {/if}

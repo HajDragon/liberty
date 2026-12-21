@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import Brand from '../lib/Brand.svelte';
   import { api, pickFolder } from '../lib/api';
   import { act, app, ask, go, toast, type SiteInfo } from '../lib/state.svelte';
   import Modal from '../lib/Modal.svelte';
@@ -119,7 +120,7 @@
         <tbody>
           {#each sites as row (row.info.name)}
             <tr>
-              <td><button class="ghost tiny" onclick={() => open('site', row.info.name)}><b>{row.info.name}.test</b> ↗</button></td>
+              <td style="white-space:nowrap"><Brand name={row.info.lang !== 'php' ? row.info.lang : row.info.laravel ? 'laravel' : row.info.php ? 'php' : 'static'} /> <button class="ghost tiny" onclick={() => open('site', row.info.name)}><b>{row.info.name}.test</b> ↗</button></td>
               <td class="mono muted">{row.info.root}</td>
               <td>{row.info.lang !== 'php' ? { rust: 'Rust', go: 'Go' }[row.info.lang] : row.info.php ?? '—'}</td>
               <td>{row.info.https ? 'on' : 'off'}</td>

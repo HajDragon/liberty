@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../lib/api';
+  import Brand from '../lib/Brand.svelte';
   import { act, app, ask, toast } from '../lib/state.svelte';
   import { downloads, install, installing } from '../lib/downloads.svelte';
 
@@ -60,7 +61,7 @@
   <div class="cards">
     {#each services as service (service)}
       <section class="glass card col">
-        <h2>{names[service]}</h2>
+        <h2 class="row"><Brand name={service} />{names[service]}</h2>
         {#each packages.filter((p) => p.service === service) as p (p.version)}
           {@const key = `${p.service} ${p.version}`}
           <div class="version">
