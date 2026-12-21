@@ -139,6 +139,11 @@ impl App {
                 let on: bool = arg(a, "enabled")?;
                 json!(stack.update(|s| s.autostart = on)?)
             }
+            "timing" => json!(stack.timing(&name()?, arg(a, "minutes")?)?),
+            "set_timing" => {
+                let on: bool = arg(a, "enabled")?;
+                json!(stack.apply("nginx", |s| s.timing = on)?)
+            }
             "set_https_port" => {
                 let port: u16 = arg(a, "port")?;
                 json!(stack.apply("nginx", |s| s.https_port = port)?)

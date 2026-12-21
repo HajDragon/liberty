@@ -406,6 +406,43 @@ fn laravel_project_is_created_checked_and_moved_to_mysql() {
     result.unwrap();
 }
 
+#[test]
+#[ignore]
+fn nginx_writes_the_timing_log() {
+    let stack = open();
+    install(&stack, "nginx", "1.30.8");
+    let site = stack.root.www().join("timed/public");
+    fs::create_dir_all(&site).unwrap();
+    fs::write(site.join("index.html"), "hi").unwrap();
+    stack.save_site("timed", Site { https: false, ..Site::default() }).unwrap();
+    stack.update(|s| s.timing = true).unwrap();
+    let _ = fs::remove_file(stack.root.logs().join("timing.log"));
+    stack.start("nginx").unwrap();
+    let get =
+        |path: &str| curl(&["--resolve", "timed.test:18080:127.0.0.1", &format!("http://timed.test:18080{path}")]);
+    get("/?token=secret");
+    get("/orders/42");
+    // Nginx logs after it answers.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let seen = stack.timing("timed", 0);
+    let log = fs::read_to_string(stack.root.logs().join("timing.log"));
+    // Every mix of the two switches is a config Nginx accepts.
+    for (access, timing) in [("off", true), ("off", false), ("on", false), ("on", true)] {
+        stack
+            .apply("nginx", |s| {
+                s.nginx.values.insert("access_log".into(), access.into());
+                s.timing = timing;
+            })
+            .unwrap();
+    }
+    let stop = stack.stop_all();
+    assert!(stop.is_empty(), "{stop:?}");
+    let (seen, log) = (seen.unwrap(), log.unwrap());
+    assert!(!log.contains("secret"), "{log}");
+    assert_eq!(seen.total, 2, "{log}");
+    assert!(seen.routes.iter().any(|r| r.path == "/orders/:id"), "{log}");
+}
+
 fn wait_for(what: &str, seconds: u64, mut done: impl FnMut() -> bool) {
     for _ in 0..seconds * 4 {
         if done() {

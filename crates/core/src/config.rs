@@ -341,9 +341,17 @@ pub fn write_nginx(root: &Root, s: &Settings, input: &NginxInput, out: &Path) ->
     main += "http {\n";
     main += &format!("    include \"{}\";\n", safe_path(&nginx_dir.join("conf/mime.types"))?);
     main += "    default_type application/octet-stream;\n    server_names_hash_bucket_size 128;\n";
-    if on_off(&v["access_log"]) == "on" {
+    let access = on_off(&v["access_log"]) == "on";
+    if access {
         main += &format!("    access_log \"{}\";\n", safe_path(&root.logs().join("nginx-access.log"))?);
-    } else {
+    }
+    if s.timing {
+        main += crate::timing::NGINX;
+        let log = safe_path(&root.logs().join(crate::timing::LOG))?;
+        main += &format!("    access_log \"{log}\" liberty_timing;\n");
+    }
+    // "off" would cancel every log named beside it.
+    if !access && !s.timing {
         main += "    access_log off;\n";
     }
     for key in ["sendfile", "gzip", "server_tokens"] {

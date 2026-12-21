@@ -94,6 +94,8 @@ pub struct Settings {
     /// Start enabled services when the app opens.
     pub autostart: bool,
     pub php_in_path: bool,
+    /// Record how long each request takes, for the Timing tab.
+    pub timing: bool,
     pub https_port: u16,
     pub php_default: String,
     pub nginx: Server,
@@ -119,6 +121,7 @@ impl Default for Settings {
             background: String::new(),
             autostart: false,
             php_in_path: false,
+            timing: true,
             https_port: 443,
             php_default: String::new(),
             nginx: server(true, 80),

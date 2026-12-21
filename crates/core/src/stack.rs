@@ -429,6 +429,11 @@ impl Stack {
                     fs::create_dir_all(root.run().join("nginx").join(dir))?;
                 }
                 self.write_nginx(&s, &root.generated().join("nginx"))?;
+                // Keep the timing log from growing for ever, but never under a running Nginx, which is writing it.
+                let log = root.logs().join(crate::timing::LOG);
+                if self.services.state(id).0 != State::Running && fs::metadata(&log).is_ok_and(|m| m.len() > 8 << 20) {
+                    let _ = write_atomic(&log, crate::util::tail_file(&log, 4 << 20));
+                }
             }
             "mysql" | "mariadb" => {
                 let ini = root.generated().join(format!("{id}.ini"));

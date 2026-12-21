@@ -20,6 +20,7 @@ pub mod services;
 pub mod settings;
 pub mod sites;
 pub mod stack;
+pub mod timing;
 pub mod tools;
 pub mod update;
 pub mod util;

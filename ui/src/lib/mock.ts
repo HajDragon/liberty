@@ -58,6 +58,17 @@ export async function mock(method: string, args: Record<string, any>): Promise<a
   switch (method) {
     case 'overview':
       return { version: '0.2.0', root: 'C:\\liberty', appearance, background, vc_runtime: true, autostart: true, php_in_path: false, http_port: 80, https_port: 443, services, sites, hosts_pending: true, hosts_missing: ['shop', 'api'] };
+    case 'set_timing': return null;
+    case 'timing': {
+      const to = Date.now() / 1000;
+      const route = (method: string, path: string, p95: number) => ({ method, path, count: 12, p50: Math.round(p95 / 2), p95 });
+      return {
+        enabled: true, total: 214, errors: 1, p50: 88, p95: 420, from: to - 3600, to,
+        histogram: [12, 40, 82, 55, 18, 5, 2], throughput: Array.from({ length: 30 }, (_, i) => Math.round(10 + 8 * Math.sin(i / 4))),
+        routes: [route('POST', '/checkout', 1320), route('GET', '/dashboard', 260), route('GET', '/orders/:id', 233), route('GET', '/', 88)],
+        recent: [{ at: to - 5, method: 'GET', path: '/orders/42', status: 200, ms: 233 }, { at: to - 18, method: 'POST', path: '/checkout', status: 500, ms: 1320 }, { at: to - 40, method: 'GET', path: '/', status: 200, ms: 70 }],
+      };
+    }
     case 'update_check': return { latest: '9.9.9', newer: true };
     case 'set_appearance': appearance = args.appearance; return null;
     case 'set_background': background = args.id; return null;

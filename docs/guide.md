@@ -33,6 +33,12 @@ offered but left unticked. Redis on Windows is a community build. PHP 8.6 has no
 extension yet. A Meilisearch update starts with an empty index: run
 `php artisan scout:import` again.
 
+## Request timing
+
+The **Timing** tab of a Laravel project shows how long requests took: the spread of response times, requests over time, the slowest routes and the latest requests. Nginx records it in `logs\timing.log`: time, site, method, status, duration and path, without the query string. Nothing in your project changes.
+
+Nginx does not know your routes, so numbers and IDs in a path are grouped as `:id`. Files such as CSS and images, and WebSockets, are not counted. **Record timing** switches it for all sites; it is separate from Nginx's access log. The tab reads the latest 4 MB of the log.
+
 ## Updates
 
 Liberty looks for a newer GitHub release when it opens. **Update** in the banner or under
