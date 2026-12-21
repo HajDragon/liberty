@@ -631,7 +631,7 @@ fn a_shared_site_answers_to_any_name_on_its_own_port() {
         let url = format!("http://127.0.0.1:{}{path}", port.as_ref().map_or(0, |p| *p));
         curl(&["-H", "Host: red-fox.trycloudflare.com", &url])
     };
-    let (page, secret) = (at("/"), at("/.env"));
+    let (page, dotfile) = (at("/"), at("/.env"));
     let stopped = stack.share_stop("shown");
     let still = port.as_ref().is_ok_and(|p| util::port_open(*p));
     let stop = stack.stop_all();
@@ -640,7 +640,7 @@ fn a_shared_site_answers_to_any_name_on_its_own_port() {
     port.unwrap();
     stopped.unwrap();
     assert_eq!(page, "red-fox.trycloudflare.com on");
-    assert!(!secret.contains("SECRET") && secret.contains("403"), "{secret}");
+    assert!(!dotfile.contains("SECRET") && dotfile.contains("403"), "a dotfile was served");
     assert!(!still, "the port stayed open");
 }
 
