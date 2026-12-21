@@ -3,8 +3,10 @@
 use crate::{
     envfile,
     laravel::driver,
+    native::effective_env,
     processes::without_ansi,
     services::State,
+    sites::Lang,
     sites::SiteInfo,
     util::{kill_pid, run, stamp, tail_file, write_atomic},
     Stack,
@@ -21,6 +23,7 @@ use std::{
 };
 
 const LOG_WINDOW: u64 = 2_000_000;
+const OUTPUT: &str = "output: ";
 const KEEP_AUTOMATIC: usize = 5;
 
 // ---------- Laravel's own log ----------
@@ -46,8 +49,26 @@ pub struct Log {
     pub partial: bool,
 }
 
+/// The first line of an entry in Rust (`2026-01-31T10:00:00.5Z ERROR message`) or Go
+/// (`time=2026-01-31T10:00:00Z level=ERROR msg="message" key=value`).
+fn native_header(line: &str) -> Option<(&str, &str, &str)> {
+    let dated = |t: &str| t.len() >= 19 && t.as_bytes()[..4].iter().all(u8::is_ascii_digit) && t.as_bytes()[10] == b'T';
+    let level = |l: &str| ["TRACE", "DEBUG", "INFO", "WARN", "WARNING", "ERROR"].contains(&l);
+    if let Some(rest) = line.strip_prefix("time=") {
+        let (time, rest) = rest.split_once(" level=")?;
+        let (name, rest) = rest.split_once(' ')?;
+        return (dated(time) && level(name)).then(|| (time, name, rest.strip_prefix("msg=").unwrap_or(rest)));
+    }
+    let (time, rest) = line.split_once(' ')?;
+    let (name, message) = rest.trim_start().split_once(' ')?;
+    (dated(time) && level(name)).then(|| (time, name, message.trim()))
+}
+
 /// `[2026-01-31 10:00:00] local.ERROR: message`
 fn header(line: &str) -> Option<(&str, &str, &str)> {
+    if !line.starts_with('[') {
+        return native_header(line).filter(|_| line.is_char_boundary(4));
+    }
     let rest = line.strip_prefix('[')?;
     let (time, rest) = rest.split_once("] ")?;
     let date = time.as_bytes();
@@ -65,7 +86,10 @@ pub fn parse_log(text: &str) -> Vec<Entry> {
         if let Some((time, level, message)) = header(line) {
             let mut entry = Entry {
                 time: time.into(),
-                level: level.to_ascii_lowercase(),
+                level: match level.to_ascii_lowercase() {
+                    l if l == "warn" => "warning".into(),
+                    l => l,
+                },
                 message: message.into(),
                 class: String::new(),
                 at: String::new(),
@@ -111,6 +135,13 @@ pub struct Snapshot {
     /// Taken on another git branch than the one checked out now.
     #[serde(default)]
     pub other_branch: bool,
+}
+
+#[derive(Serialize)]
+pub struct Task {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub command: &'static str,
 }
 
 /// A database Liberty may change: its own server, or a SQLite file in the project.
@@ -265,12 +296,33 @@ echo "\n<<<liberty\n".json_encode($out, JSON_INVALID_UTF8_SUBSTITUTE)."\nliberty
 "#;
 
 impl Stack {
+    pub(crate) fn refuse_production(&self, site: &SiteInfo) -> Result<()> {
+        if production(&Self::env_of(site)) {
+            bail!("APP_ENV is production; Liberty does not change this project");
+        }
+        Ok(())
+    }
+
     fn env_of(site: &SiteInfo) -> String {
-        fs::read_to_string(site.dir.join(".env")).unwrap_or_default()
+        let env = fs::read_to_string(site.dir.join(".env")).unwrap_or_default();
+        // Rust and Go treat an unset APP_ENV as production, so Liberty does too.
+        if site.lang != Lang::Php && envfile::get(&env, "APP_ENV").is_none() {
+            return effective_env(site.lang, &envfile::set(&env, "APP_ENV", Some("production")));
+        }
+        effective_env(site.lang, &env)
+    }
+
+    /// `file` comes from the list this function's caller was given, never from outside it.
+    fn log_path(&self, site: &SiteInfo, file: &str) -> std::path::PathBuf {
+        match file.strip_prefix(OUTPUT) {
+            Some(kind) => self.root.logs().join(format!("app-{}-{kind}.log", site.name)),
+            None => site.dir.join("storage").join("logs").join(file),
+        }
     }
 
     pub fn laravel_log(&self, name: &str, file: Option<&str>) -> Result<Log> {
-        let folder = self.site(name)?.dir.join("storage").join("logs");
+        let site = self.site(name)?;
+        let folder = site.dir.join("storage").join("logs");
         let mut found: Vec<(std::time::SystemTime, String)> = fs::read_dir(&folder)
             .into_iter()
             .flatten()
@@ -283,7 +335,12 @@ impl Stack {
             })
             .collect();
         found.sort_by(|a, b| b.cmp(a));
-        let files: Vec<String> = found.into_iter().map(|(_, n)| n).collect();
+        let mut files: Vec<String> = found.into_iter().map(|(_, n)| n).collect();
+        // Rust and Go log to the terminal by default, so what their processes printed is a log too.
+        if site.lang != Lang::Php {
+            let printed = crate::processes::KINDS.iter().map(|(kind, ..)| format!("{OUTPUT}{kind}"));
+            files.extend(printed.filter(|f| self.log_path(&site, f).is_file()));
+        }
         let file = match file.filter(|f| !f.is_empty()) {
             Some(wanted) => files.iter().find(|f| *f == wanted).context("no such log file")?.clone(),
             None => files.first().cloned().unwrap_or_default(),
@@ -291,9 +348,9 @@ impl Stack {
         if file.is_empty() {
             return Ok(Log { files, file, entries: Vec::new(), partial: false });
         }
-        let path = folder.join(&file);
+        let path = self.log_path(&site, &file);
         let partial = fs::metadata(&path).is_ok_and(|m| m.len() > LOG_WINDOW);
-        let mut entries = parse_log(&tail_file(&path, LOG_WINDOW));
+        let mut entries = parse_log(&without_ansi(&tail_file(&path, LOG_WINDOW)));
         entries.drain(..entries.len().saturating_sub(500));
         Ok(Log { files, file, entries, partial })
     }
@@ -301,7 +358,7 @@ impl Stack {
     /// Empty one log file.
     pub fn laravel_log_clear(&self, name: &str, file: &str) -> Result<()> {
         let log = self.laravel_log(name, Some(file))?;
-        fs::File::create(self.site(name)?.dir.join("storage").join("logs").join(log.file))?;
+        fs::File::create(self.log_path(&self.site(name)?, &log.file))?;
         Ok(())
     }
 
@@ -380,8 +437,9 @@ impl Stack {
                 }
                 // VACUUM INTO gives a consistent copy even while the app is writing.
                 let code = "$d = new PDO('sqlite:'.$argv[1]); $d->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); $d->exec('VACUUM INTO '.$d->quote($argv[2]));";
-                let series = site.php.as_deref().context("install PHP first")?;
-                run(self.php_in(series, &site.dir)?.args(["-r", code, "--"]).arg(database).arg(&file))
+                let php = site.php.clone().or_else(|| self.default_series());
+                let series = php.context("a SQLite snapshot needs PHP (Packages screen)")?;
+                run(self.php_in(&series, &site.dir)?.args(["-r", code, "--"]).arg(database).arg(&file))
                     .context("the snapshot failed")?;
             }
             Target::Server(engine, database) => self.dump(engine, database, &file)?,
@@ -508,14 +566,19 @@ impl Stack {
     // ---------- Artisan ----------
 
     /// Run a command, stopping it when asked or when it takes too long.
-    fn watched(&self, cmd: &mut Command, limit: Duration, cancelled: &dyn Fn() -> bool) -> Result<(bool, String)> {
+    pub(crate) fn watched(
+        &self,
+        cmd: &mut Command,
+        limit: Duration,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(bool, String)> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let folder = self.root.run().join("scripts");
         fs::create_dir_all(&folder)?;
         let path = folder.join(format!("output-{}-{}.log", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         let file = fs::File::create(&path)?;
         // A file, not a pipe: a chatty command can never block on us.
-        let mut child = cmd.stdout(file.try_clone()?).stderr(file).spawn().context("could not start PHP")?;
+        let mut child = cmd.stdout(file.try_clone()?).stderr(file).spawn().context("could not start the command")?;
         let started = Instant::now();
         let mut stopped = "";
         let status = loop {
@@ -544,7 +607,14 @@ impl Stack {
         Ok((status.success() && stopped.is_empty(), output))
     }
 
-    fn artisan_in(&self, site: &SiteInfo) -> Result<Command> {
+    fn default_series(&self) -> Option<String> {
+        self.php_list().into_iter().find(|p| p.default).map(|p| p.series)
+    }
+
+    pub(crate) fn artisan_in(&self, site: &SiteInfo) -> Result<Command> {
+        if site.lang != Lang::Php {
+            return self.app_command(site);
+        }
         if !site.dir.join("vendor/autoload.php").exists() {
             bail!("install the PHP packages first (Overview)");
         }
@@ -556,6 +626,9 @@ impl Stack {
     /// Every command the project offers, as Artisan describes them.
     pub fn artisan_commands(&self, name: &str) -> Result<Vec<Value>> {
         let site = self.site(name)?;
+        if site.lang != Lang::Php {
+            return self.native_commands(&site);
+        }
         let output = run(self.artisan_in(&site)?.args(["list", "--format=json"]))?;
         let json = &output[output.find('{').context("Artisan did not answer with a list")?..];
         let mut parsed = serde_json::Deserializer::from_str(json).into_iter::<Value>();
@@ -581,7 +654,10 @@ impl Stack {
             }
         }
         let mut cmd = self.artisan_in(site)?;
-        cmd.args(args).args(["--no-interaction", "--no-ansi"]);
+        cmd.args(args).arg("--no-interaction");
+        if site.lang == Lang::Php {
+            cmd.arg("--no-ansi");
+        }
         let (ok, output) = self.watched(&mut cmd, Duration::from_secs(600), cancelled)?;
         Ok(Ran { ok, output, snapshot })
     }
@@ -613,10 +689,81 @@ impl Stack {
         self.artisan_checked(&site, &args, &|| false)
     }
 
+    // ---------- build, test, format ----------
+
+    /// The developer tasks a project offers.
+    pub fn tasks(&self, name: &str) -> Result<Vec<Task>> {
+        let site = self.site(name)?;
+        let task = |id, label, command: &'static str| Task { id, label, command };
+        let mut list = match site.lang {
+            Lang::Php => vec![task("test", "Test", "php artisan test"), task("format", "Format", "vendor/bin/pint")],
+            Lang::Rust => vec![
+                task("test", "Test", "cargo test"),
+                task("build", "Build", "cargo build"),
+                task("format", "Format", "cargo fmt"),
+                task("lint", "Lint", "cargo clippy --all-targets"),
+            ],
+            Lang::Go => vec![
+                task("test", "Test", "go test ./..."),
+                task("build", "Build", "go build ./..."),
+                task("format", "Format", "gofmt -w ."),
+                task("lint", "Vet", "go vet ./..."),
+            ],
+        };
+        if site.dir.join("package.json").is_file() {
+            list.push(task("assets", "Build front end", "npm run build"));
+        }
+        Ok(list)
+    }
+
+    pub fn task_run(&self, name: &str, id: &str, cancelled: &dyn Fn() -> bool) -> Result<Ran> {
+        let site = self.site(name)?;
+        let task = self.tasks(name)?.into_iter().find(|t| t.id == id).context("no such task")?;
+        self.refuse_production(&site)?;
+        if id == "assets" {
+            self.npm(&site, &["run", "build"])?;
+            return Ok(Ran { ok: true, output: "Built.".into(), snapshot: None });
+        }
+        let words: Vec<&str> = task.command.split(' ').collect();
+        let mut cmd = match site.lang {
+            Lang::Php => {
+                let mut cmd = self.artisan_in(&site)?;
+                if id == "format" {
+                    if !site.dir.join("vendor/bin/pint").is_file() {
+                        bail!("add laravel/pint to the project first (Packages)");
+                    }
+                    cmd = self.php_in(site.php.as_deref().context("install PHP first")?, &site.dir)?;
+                    cmd.arg("vendor/bin/pint");
+                } else {
+                    cmd.arg("test");
+                }
+                cmd
+            }
+            Lang::Go if words[0] == "gofmt" => {
+                let go = self.go_exe().context("Go is not installed (Packages screen)")?;
+                let mut cmd = crate::util::command(go.with_file_name("gofmt.exe"));
+                cmd.current_dir(&site.dir).args(&words[1..]);
+                cmd
+            }
+            lang => {
+                let mut cmd = self.tool_in(lang, &site.dir)?;
+                cmd.args(&words[1..]);
+                cmd
+            }
+        };
+        let (ok, output) = self.watched(&mut cmd, Duration::from_secs(1800), cancelled)?;
+        Ok(Ran { ok, output, snapshot: None })
+    }
+
     // ---------- queue ----------
 
     pub fn queue(&self, name: &str) -> Result<Value> {
         let site = self.site(name)?;
+        if site.lang != Lang::Php {
+            // These have no PHP to ask, so their own command tells.
+            let output = run(self.app_command(&site)?.args(["queue:failed", "--no-interaction"]))?;
+            return Ok(serde_json::json!({ "text": without_ansi(&output) }));
+        }
         if !site.dir.join("vendor/autoload.php").exists() {
             bail!("install the PHP packages first (Overview)");
         }
@@ -668,6 +815,15 @@ mod tests {
         assert_eq!(entries[1].class, "App\\Oops");
         assert_eq!(entries[1].at, "C:\\site\\routes\\web.php:7");
         assert!(entries[1].detail.contains("#0 {main}"));
+    }
+
+    #[test]
+    fn rust_and_go_log_lines_are_entries() {
+        let text = "2026-12-21T10:00:00.5Z  WARN app::jobs: slow job=1\n  more detail\ntime=2026-12-21T10:00:01Z level=ERROR msg=\"boom\" key=1\nplain output\n";
+        let found = parse_log(text);
+        assert_eq!(found.len(), 2);
+        assert_eq!((found[0].level.as_str(), found[0].detail.as_str()), ("warning", "  more detail"));
+        assert_eq!((found[1].level.as_str(), found[1].time.as_str()), ("error", "2026-12-21T10:00:01Z"));
     }
 
     #[test]

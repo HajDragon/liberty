@@ -76,12 +76,20 @@ pub fn rewrite(content: &str, hosts: &[String]) -> Result<String> {
     Ok(text)
 }
 
+/// Write the backup only once, so it keeps the file as it was before the first change.
+fn keep_first(backup: &Path, content: &str) -> std::io::Result<()> {
+    if backup.exists() {
+        return Ok(());
+    }
+    fs::write(backup, content)
+}
+
 pub fn apply(path: &Path, hosts: &[String]) -> Result<()> {
     let content = fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
     let new = rewrite(&content, hosts)?;
     let mut backup = path.as_os_str().to_owned();
     backup.push(".liberty.bak");
-    fs::write(&backup, &content).context("could not back up the hosts file")?;
+    keep_first(Path::new(&backup), &content).context("could not back up the hosts file")?;
     fs::write(path, new).with_context(|| format!("write {}", path.display()))
 }
 
@@ -110,6 +118,16 @@ mod tests {
         let two = rewrite(&one, &hosts(&["b.test", "c.test"])).unwrap();
         assert_eq!(current(&two), hosts(&["b.test", "c.test"]));
         assert_eq!(rewrite(&two, &[]).unwrap(), original);
+    }
+
+    #[test]
+    fn backup_keeps_the_original() {
+        let file = std::env::temp_dir().join(format!("liberty-hosts-{}", std::process::id()));
+        let _ = fs::remove_file(&file);
+        keep_first(&file, "original").unwrap();
+        keep_first(&file, "changed").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "original");
+        fs::remove_file(&file).unwrap();
     }
 
     #[test]

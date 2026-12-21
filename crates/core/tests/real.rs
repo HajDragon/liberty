@@ -368,7 +368,7 @@ fn laravel_project_is_created_checked_and_moved_to_mysql() {
     let ini = util::run(util::command(&env.exe).arg("--ini").envs(env.vars.clone())).unwrap();
     assert!(ini.contains(r"shell\8.5\php.ini"), "{ini}");
 
-    stack.create_project("shop-app", "laravel").unwrap();
+    stack.create_project("shop-app", "laravel-php").unwrap();
     let read = || fs::read_to_string(dir.join(".env")).unwrap();
     assert_eq!(envfile::get(&read(), "APP_URL").unwrap(), "https://shop-app.test:18443");
     let status = stack.migration_status("shop-app").unwrap();
@@ -428,7 +428,7 @@ fn laravel_processes_run_and_clean_up() {
     install(&stack, "php", "8.5.13");
     let dir = stack.root.www().join(&name);
     if !dir.exists() {
-        stack.create_project(&name, "laravel").unwrap();
+        stack.create_project(&name, "laravel-php").unwrap();
         let env = stack.php_env("8.5").unwrap();
         let composer = stack.root.bin().join("composer/2.11.3/composer.phar");
         util::run(
@@ -558,7 +558,7 @@ fn laravel_daily_tools() {
     let _ = fs::remove_dir_all(stack.root.data().join("mysql"));
     let _ = fs::remove_dir_all(stack.root.backups().join("snapshots"));
     let _ = fs::remove_dir_all(&dir);
-    stack.create_project(name, "laravel").unwrap();
+    stack.create_project(name, "laravel-php").unwrap();
     let original = fs::read_to_string(dir.join(".env")).unwrap();
 
     // Runs PHP inside the application and returns what it printed.
@@ -736,7 +736,7 @@ fn laravel_services() {
     for data in ["redis", "meilisearch", "rustfs"] {
         let _ = fs::remove_dir_all(stack.root.data().join(data));
     }
-    stack.create_project(name, "laravel").unwrap();
+    stack.create_project(name, "laravel-php").unwrap();
     let tinker = |code: &str| {
         let php = stack.php_env("8.5").unwrap();
         util::run(
@@ -927,4 +927,120 @@ fn symfony_project_is_created_and_served() {
     }));
     let _ = stack.stop_all();
     result.unwrap();
+}
+
+/// Needs Rust, a few minutes and a network connection.
+#[test]
+#[ignore]
+fn laravel_rust_and_go_are_created_served_and_managed() {
+    let stack = open();
+    install(&stack, "nginx", "1.30.8");
+    install(&stack, "php", "8.5.13");
+    let mut problems = Vec::new();
+    for (name, kind) in [("native-go", "laravel-go"), ("native-rust", "laravel-rust")] {
+        let dir = stack.root.www().join(name);
+        if !dir.exists() {
+            stack.create_project(name, kind).unwrap_or_else(|e| panic!("{kind}: {e:#}"));
+        }
+        stack.save_site(name, Site { https: false, ..Site::default() }).unwrap();
+        let mut step = |what: &str, result: anyhow::Result<String>| match result {
+            Ok(text) => println!("== {name} {what}: {}", util::tail(&text, 8)),
+            Err(e) => problems.push(format!("{name} {what}: {e:#}")),
+        };
+        step("project", stack.project(name).map(|p| format!("{} {} {}", p.version, p.database, p.app_url)));
+        step(
+            "switch to sqlite",
+            stack.env_plan(name, Some("sqlite")).and_then(|plan| {
+                let keys: Vec<String> = plan.into_iter().filter(|c| c.selected).map(|c| c.key).collect();
+                stack.env_apply(name, Some("sqlite"), &keys).map(|_| keys.join(","))
+            }),
+        );
+        step("create database", stack.fix(name, "database").map(|_| String::new()));
+        step("migrate", stack.db_action(name, "migrate").map(|r| format!("{} {}", r.ok, r.output)));
+        step("status", stack.migration_status(name));
+        step("commands", stack.artisan_commands(name).map(|c| format!("{} commands", c.len())));
+        step("queue", stack.queue(name).map(|q| q.to_string()));
+        step("test", stack.task_run(name, "test", &|| false).map(|r| format!("{} {}", r.ok, r.output)));
+        let package = if kind == "laravel-go" { "github.com/google/uuid" } else { "uuid" };
+        step(
+            "add package",
+            stack
+                .package_change(name, ("add", package, "", false), &|| false)
+                .map(|r| format!("{} {}", r.ok, r.output)),
+        );
+        step("search", stack.package_search(name, "uuid").map(|f| format!("{} found", f.len())));
+        step("nginx", stack.start("nginx").map(|_| String::new()));
+        step("server", stack.app_start(name, "server").map(|_| String::new()));
+        let host = format!("Host: {name}.test");
+        let mut answer = String::new();
+        for _ in 0..600 {
+            answer = curl(&["-o", "NUL", "-w", "%{http_code}", "-H", &host, "http://127.0.0.1:18080/"]);
+            if answer.ends_with("200") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        step("page", if answer.ends_with("200") { Ok(answer) } else { Err(anyhow::anyhow!(answer)) });
+        step(
+            "processes",
+            stack
+                .app_processes(name)
+                .map(|p| p.iter().map(|p| format!("{} {}", p.kind, p.command)).collect::<Vec<_>>().join("; ")),
+        );
+        step("log", stack.laravel_log(name, None).map(|l| format!("{:?} {} entries", l.files, l.entries.len())));
+        step(
+            "health",
+            stack.health(name).map(|h| {
+                h.iter().filter(|c| !c.ok).map(|c| format!("{}: {}", c.id, c.detail)).collect::<Vec<_>>().join("; ")
+            }),
+        );
+        step("stop", stack.app_stop(name, "server").map(|_| String::new()));
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let env = fs::read_to_string(dir.join(".env")).unwrap();
+        let port = liberty_core::native::app_port(&env);
+        step(
+            "port freed",
+            if util::port_free(port) { Ok(port.to_string()) } else { Err(anyhow::anyhow!("{port} is still held")) },
+        );
+    }
+    let _ = stack.stop_all();
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+#[ignore]
+fn laravel_new_answers_are_followed() {
+    let stack = open();
+    install(&stack, "nginx", "1.30.8");
+    install(&stack, "php", "8.5.13");
+    stack.php_set_default("8.5").unwrap();
+    let cases = [
+        ("kit-default", r#"{}"#),
+        ("kit-react", r#"{"frontend":"react","starterKit":true,"teams":true}"#),
+        ("kit-livewire", r#"{"frontend":"livewire","phpunit":true,"noBoost":true}"#),
+    ];
+    for (name, answers) in cases {
+        let dir = stack.root.www().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        let starter = serde_json::from_str(answers).unwrap();
+        stack.create_project_with(name, "laravel-php", &starter).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+        let read = |file: &str| fs::read_to_string(dir.join(file)).unwrap_or_default();
+        let composer = read("composer.json");
+        let pest = !answers.contains("phpunit");
+        assert_eq!(composer.contains("pestphp/pest\""), pest, "{name}: {composer}");
+        assert_eq!(composer.contains("laravel/boost"), !answers.contains("noBoost"), "{name}: {composer}");
+        assert!(dir.join("vendor/autoload.php").exists(), "{name}: no vendor");
+        assert!(dir.join("public/build/manifest.json").exists(), "{name}: assets not built");
+        let status = stack.migration_status(name).unwrap();
+        assert!(status.contains("Ran") && !status.contains("Pending"), "{name}: {status}");
+        let package = read("package.json");
+        match name {
+            "kit-react" => {
+                assert!(package.contains("\"react\""), "{package}");
+                assert!(dir.join("app/Models/Team.php").exists(), "no teams");
+            }
+            "kit-livewire" => assert!(composer.contains("livewire/livewire"), "{composer}"),
+            _ => assert!(!package.contains("\"react\""), "{package}"),
+        }
+    }
 }

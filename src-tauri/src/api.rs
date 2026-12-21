@@ -1,6 +1,8 @@
 //! Every request from the window arrives here with typed arguments.
 
-use liberty_core::{anyhow, bail, catalog, certs, config, projects, settings::Site, util, Context, Result, Stack};
+use liberty_core::{
+    anyhow, bail, catalog, certs, config, projects, settings::Site, update, util, Context, Result, Stack,
+};
 use liberty_db::{statements, Action, Canceller, Change, Conn, Dialect, Filter, Page, Target};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -64,6 +66,7 @@ impl App {
     fn overview(&self) -> Result<Value> {
         let s = self.stack.settings();
         Ok(json!({
+            "version": env!("CARGO_PKG_VERSION"),
             "root": self.stack.root.0,
             "appearance": s.appearance,
             "background": s.background,
@@ -74,6 +77,7 @@ impl App {
             "services": self.stack.status(),
             "sites": self.stack.sites(),
             "hosts_pending": self.stack.hosts_pending(),
+            "hosts_missing": self.stack.hosts_missing(),
             "vc_runtime": util::vc_runtime(),
         }))
     }
@@ -86,6 +90,25 @@ impl App {
         let schema = || arg::<Option<String>>(a, "schema").map(Option::unwrap_or_default);
         Ok(match method {
             "overview" => self.overview()?,
+
+            // ---------- updates (not in the list command line access may use) ----------
+            "update_check" => {
+                let latest = update::latest()?.version;
+                let newer = update::newer(&latest, env!("CARGO_PKG_VERSION"));
+                json!({ "latest": latest, "newer": newer })
+            }
+            // main.rs restarts the app once this succeeds.
+            "update_install" => {
+                let release = update::latest()?;
+                if !update::newer(&release.version, env!("CARGO_PKG_VERSION")) {
+                    bail!("Liberty is already up to date");
+                }
+                let app = self.helper.parent().context("Liberty's folder")?;
+                update::install(&stack.root, &release, app, &|done, total| {
+                    progress(json!({ "service": "liberty", "version": release.version, "done": done, "total": total }));
+                })?;
+                Value::Null
+            }
 
             // ---------- services ----------
             "start" => json!(stack.start(&id()?)?),
@@ -145,6 +168,8 @@ impl App {
                     "rustfs",
                     "composer",
                     "node",
+                    "go",
+                    "laravel",
                 ] {
                     for version in catalog::installed(&stack.root, service) {
                         if !rows.iter().any(|r| r["service"] == service && r["version"] == version.as_str()) {
@@ -276,7 +301,10 @@ impl App {
             "save_site" => json!(stack.save_site(&name()?, arg::<Site>(a, "site")?)?),
             "remove_site" => json!(stack.remove_site(&name()?)?),
             "refresh_sites" => json!(stack.refresh_sites()?),
-            "create_project" => json!(stack.create_project(&name()?, &arg::<String>(a, "kind")?)?),
+            "create_project" => {
+                let starter = arg::<Option<projects::Starter>>(a, "starter")?.unwrap_or_default();
+                json!(stack.create_project_with(&name()?, &arg::<String>(a, "kind")?, &starter)?)
+            }
             "project_kinds" => json!(projects::KINDS),
             "project" => json!(stack.project(&name()?)?),
             "health" => json!(stack.health(&name()?)?),
@@ -316,6 +344,31 @@ impl App {
             "artisan_stop" => {
                 self.stopping.lock().unwrap_or_else(|e| e.into_inner()).insert(arg(a, "run")?);
                 Value::Null
+            }
+            // ---------- a project's packages and tasks ----------
+            "project_packages" => json!(stack.packages_of(&name()?)?),
+            "package_search" => json!(stack.package_search(&name()?, &arg::<String>(a, "query")?)?),
+            "package_command" | "package_run" => {
+                let (action, package): (String, String) = (arg(a, "action")?, arg(a, "package")?);
+                let version = arg::<Option<String>>(a, "version")?.unwrap_or_default();
+                let dev = arg::<Option<bool>>(a, "dev")?.unwrap_or(false);
+                if method == "package_command" {
+                    return Ok(json!(stack.package_command(&name()?, &action, &package, &version, dev)?));
+                }
+                let run: String = arg(a, "run")?;
+                let stopping = || self.stopping.lock().unwrap_or_else(|e| e.into_inner());
+                let result =
+                    stack.package_change(&name()?, (&action, &package, &version, dev), &|| stopping().contains(&run));
+                stopping().remove(&run);
+                json!(result?)
+            }
+            "tasks" => json!(stack.tasks(&name()?)?),
+            "task_run" => {
+                let run: String = arg(a, "run")?;
+                let stopping = || self.stopping.lock().unwrap_or_else(|e| e.into_inner());
+                let result = stack.task_run(&name()?, &id()?, &|| stopping().contains(&run));
+                stopping().remove(&run);
+                json!(result?)
             }
             "queue" => json!(stack.queue(&name()?)?),
             "queue_action" => {
@@ -392,8 +445,8 @@ impl App {
                                 front.push(bin);
                             }
                         }
-                        if let Some(node) = stack.node().and_then(|n| n.parent().map(PathBuf::from)) {
-                            front.push(node);
+                        for exe in [stack.node(), stack.go_exe(), stack.cargo_exe()].into_iter().flatten() {
+                            front.extend(exe.parent().map(PathBuf::from));
                         }
                         let php = series.map(|series| stack.php_env(&series)).transpose()?;
                         let (rest, vars) = match php {

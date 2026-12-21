@@ -22,7 +22,7 @@
 </div>
 
 <style>
-  .toasts { position: fixed; inset: 18px 18px auto auto; margin: 0; padding: 0; border: 0; background: none; color: inherit; overflow: visible; width: min(420px, 80vw); }
+  .toasts { position: fixed; inset: auto 18px 18px auto; margin: 0; padding: 0; border: 0; background: none; color: inherit; overflow: visible; width: min(420px, 80vw); }
   .toasts:popover-open { display: flex; flex-direction: column; gap: 8px; }
   .toast { display: block; text-align: left; white-space: pre-wrap; border-radius: 14px; padding: 11px 15px; background: var(--glass-strong); max-height: 40vh; overflow: auto; }
   .toast.bad { border-color: var(--danger); }

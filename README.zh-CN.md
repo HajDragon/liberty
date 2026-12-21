@@ -13,7 +13,7 @@
   </picture>
 </p>
 
-> **早期版本（0.1.2）。** 可用于日常的 Laravel 和 PHP 开发，但在用它存放不能丢失的数据之前，
+> **早期版本（0.2.0）。** 可用于日常的 Laravel 和 PHP 开发，但在用它存放不能丢失的数据之前，
 > 请先阅读[已知限制](#known-limits)。应用界面为英文，因此下文中的按钮名称保留英文。
 
 ## 功能
@@ -25,6 +25,9 @@
   查看关系图、导入导出 CSV、备份与恢复。Laravel 项目的 SQLite 文件也能打开。
 - **Laravel。** 带一键修复按钮的健康检查、写入前先展示的 `.env` 改动、Vite、队列、调度器和
   Reverb、日志、本地邮件捕获、带快照的迁移、Artisan 和失败任务。
+- **Laravel Rust 和 Laravel Go（测试版）。** 在同一界面创建、运行和管理，并提供 Cargo、Go 模块
+  （以及 Composer）的软件包浏览器。两者仍是测试版，暂不支持通过 SMTP 发信，因此 Mailpit 无法
+  捕获它们的邮件。Rust 需要 rustup 和 Microsoft C++ 生成工具。
 - **附加服务。** Redis、Meilisearch、兼容 S3 的对象存储（RustFS）和 Mailpit。
 - **编程代理。** 一个小型 MCP 服务器让代理查看状态、日志和邮件并启动服务器，但没有删除或恢复
   权限。

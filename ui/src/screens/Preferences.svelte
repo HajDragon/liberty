@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from '../lib/api';
-  import { act, app } from '../lib/state.svelte';
+  import { act, app, checkUpdate, installUpdate } from '../lib/state.svelte';
   import Toggle from '../lib/Toggle.svelte';
 
   const o = $derived(app.overview!);
@@ -85,9 +85,19 @@
     <div class="row"><button onclick={() => act('open', () => api('open', { what: 'folder' }))}>Open folder</button></div>
   </section>
 
+  <section class="glass card col">
+    <h2>Updates</h2>
+    <p>You have Liberty {o.version}.
+      {#if app.update}{app.update.newer ? `Version ${app.update.latest} is available.` : 'It is up to date.'}{/if}</p>
+    <div class="row">
+      <button disabled={app.busy.check || app.busy.update} onclick={() => act('check', () => checkUpdate(true))}>Check for updates</button>
+      {#if app.update?.newer}<button class="primary" disabled={app.busy.update} onclick={installUpdate}>{app.busy.update ? 'Updating…' : `Update to ${app.update.latest}`}</button>{/if}
+    </div>
+  </section>
+
   <section class="glass card">
     <h2>About</h2>
-    <p>Liberty 0.1.2, a local web development stack.</p>
+    <p>Liberty {o.version}, a local web development stack.</p>
     <p class="muted small">Interface font: Libron by Nico Verbruggen, SIL Open Font License. Background photos from Pexels. Servers are downloaded from their own projects under their own licences.</p>
   </section>
 </div>

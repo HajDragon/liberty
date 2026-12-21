@@ -48,20 +48,20 @@ const TOOLS: [Tool; 12] = [
     },
     Tool {
         name: "processes",
-        description: "Whether Vite, the queue, the scheduler and Reverb are running.",
+        description: "Whether Vite, the queue, the scheduler, Reverb and, for Rust and Go projects, the app server are running.",
         args: &[PROJECT],
         read_only: true,
     },
     Tool {
         name: "process_output",
         description: "Recent output of one project process.",
-        args: &[PROJECT, ("process", "vite, queue, schedule or reverb", true)],
+        args: &[PROJECT, ("process", "server, vite, queue, schedule or reverb", true)],
         read_only: true,
     },
     Tool {
         name: "process_control",
         description: "Start or stop a project process.",
-        args: &[PROJECT, ("process", "vite, queue, schedule or reverb", true), ("action", "start or stop", true)],
+        args: &[PROJECT, ("process", "server, vite, queue, schedule or reverb", true), ("action", "start or stop", true)],
         read_only: false,
     },
     Tool {
@@ -170,7 +170,7 @@ fn run(ask: &Ask, here: Option<&str>, name: &str, args: &Value) -> Result<String
         "status" => {
             let overview = ask("overview", json!({}))?;
             let sites: Vec<Value> = overview["sites"].as_array().into_iter().flatten()
-                .map(|s| json!({ "name": s["name"], "url": url(&overview, s), "folder": s["dir"], "php": s["php"], "laravel": s["laravel"] }))
+                .map(|s| json!({ "name": s["name"], "url": url(&overview, s), "folder": s["dir"], "php": s["php"], "laravel": s["laravel"], "language": s["lang"] }))
                 .collect();
             let services: Vec<Value> = overview["services"]
                 .as_array()

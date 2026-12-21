@@ -9,7 +9,7 @@
   };
   type Ran = { ok: boolean; output: string; snapshot: string | null };
 
-  let { name }: { name: string } = $props();
+  let { name, native = false }: { name: string; native?: boolean } = $props();
 
   const key = $derived(`artisan:${name}`);
   const GLOBAL = ['--help', '--quiet', '--silent', '--verbose', '--version', '--ansi', '--no-interaction', '--env'];
@@ -58,8 +58,8 @@
 
 <section class="glass card col">
   <form class="row" onsubmit={(e) => { e.preventDefault(); run(); }}>
-    <code>php artisan</code>
-    <input class="grow mono" aria-label="Artisan command" placeholder={loading ? 'Reading the commands…' : 'route:list'} autocomplete="off" spellcheck="false" bind:value={line} />
+    <code>{native ? 'laravel' : 'php artisan'}</code>
+    <input class="grow mono" aria-label="Command" placeholder={loading ? 'Reading the commands…' : 'route:list'} autocomplete="off" spellcheck="false" bind:value={line} />
     {#if running}
       <button type="button" class="danger" onclick={() => api('artisan_stop', { run: running })}>Stop</button>
     {:else}
@@ -81,6 +81,7 @@
     <h2>{chosen.name}</h2>
     <p class="muted">{chosen.description}</p>
     <code>{chosen.usage[0]}</code>
+    {#if native}<div class="row"><button class="tiny" disabled={!!running} onclick={() => { line = `help ${chosen.name}`; run(); }}>Show its options</button></div>{/if}
     <table class="plain">
       <tbody>
         {#each Object.entries(chosen.definition.arguments ?? {}) as [arg, info]}

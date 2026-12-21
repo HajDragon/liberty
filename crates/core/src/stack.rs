@@ -824,7 +824,7 @@ impl Stack {
         if !site.path.is_empty() && !Path::new(&site.path).is_dir() {
             bail!("the folder does not exist: {}", site.path);
         }
-        if site.root.contains("..") {
+        if !sites::inside_folder(&site.root) {
             bail!("the web root must be inside the site folder");
         }
         let name = name.to_string();
@@ -855,6 +855,13 @@ impl Stack {
 
     pub fn hosts_pending(&self) -> bool {
         hosts::out_of_date(&hosts::system_path(), &self.host_names())
+    }
+
+    /// The sites whose addresses are not in the hosts file, by project name.
+    pub fn hosts_missing(&self) -> Vec<String> {
+        let listed = hosts::current(&std::fs::read_to_string(hosts::system_path()).unwrap_or_default());
+        let missing = self.host_names().into_iter().filter(|name| !listed.contains(name));
+        missing.map(|name| name.trim_end_matches(".test").to_string()).collect()
     }
 
     /// Runs the helper as administrator; Windows asks the user first.

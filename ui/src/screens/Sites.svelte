@@ -12,8 +12,13 @@
   let php = $state<{ series: string }[]>([]);
   let kinds = $state<string[]>([]);
   let ca = $state<{ trusted: boolean; path: string } | null>(null);
-  let edit = $state<{ name: string; config: Config; external: boolean } | null>(null);
-  let project = $state<{ name: string; kind: string } | null>(null);
+  let edit = $state<{ name: string; config: Config; external: boolean; native: boolean } | null>(null);
+  type Starter = { frontend: string; starterKit: boolean; workos: boolean; teams: boolean; classComponents: boolean; phpunit: boolean; noBoost: boolean };
+  let project = $state<{ name: string; kind: string; lang: string; starter: Starter } | null>(null);
+  const blank = (kind: string) => ({ name: '', kind, lang: '', starter: { frontend: 'blade', starterKit: false, workos: false, teams: false, classComponents: false, phpunit: false, noBoost: false } });
+  const frontends = [['blade', 'Blade'], ['react', 'React'], ['svelte', 'Svelte'], ['vue', 'Vue'], ['livewire', 'Livewire']];
+  // The three Laravels are one choice in the form, followed by the language.
+  const types = $derived([...new Set(kinds.map((k) => k.replace(/^laravel-.*/, 'laravel')))]);
 
   async function load() {
     try {
@@ -23,7 +28,14 @@
       toast(String(e), true);
     }
   }
-  onMount(load);
+  onMount(() => {
+    // The Laravel screen's "New project" button lands here.
+    if (app.focus === 'new-laravel') {
+      project = blank('laravel');
+      app.focus = '';
+    }
+    load();
+  });
 
   const open = (what: string, name?: string) => act('open', () => api('open', { what, name }));
 
@@ -58,7 +70,8 @@
   async function create(e: Event) {
     e.preventDefault();
     const p = project!;
-    if (await act('project', () => api('create_project', { name: p.name, kind: p.kind }), `${p.name}.test created`)) {
+    const kind = p.kind === 'laravel' ? `laravel-${p.lang}` : p.kind;
+    if (await act('project', () => api('create_project', { name: p.name, kind, starter: p.starter }), `${p.name}.test created`)) {
       project = null;
       load();
     }
@@ -78,19 +91,13 @@
   <header class="row between">
     <div><h1>Sites</h1><p class="muted small">Every folder in www becomes a .test site.</p></div>
     <div class="row">
-      <button class="primary" onclick={() => (project = { name: '', kind: 'php' })}>+ New project</button>
+      <button class="primary" onclick={() => (project = blank('php'))}>+ New project</button>
       <button onclick={addFolder}>Add folder</button>
       <button disabled={app.busy.site} onclick={() => act('site', () => api('refresh_sites'), 'Sites reloaded').then(load)}>Rescan</button>
       <button onclick={() => open('folder')}>Open Liberty folder</button>
     </div>
   </header>
 
-  {#if app.overview?.hosts_pending}
-    <section class="glass card row between">
-      <span class="grow">Some <code>.test</code> names are not in the hosts file yet.</span>
-      <button disabled={app.busy.hosts} onclick={() => act('hosts', () => api('sync_hosts'), 'Hosts file updated')}>Update hosts file</button>
-    </section>
-  {/if}
 
   {#if ca}
     <section class="glass card row between">
@@ -114,14 +121,14 @@
             <tr>
               <td><button class="ghost tiny" onclick={() => open('site', row.info.name)}><b>{row.info.name}.test</b> ↗</button></td>
               <td class="mono muted">{row.info.root}</td>
-              <td>{row.info.php ?? '—'}</td>
+              <td>{row.info.lang !== 'php' ? { rust: 'Rust', go: 'Go' }[row.info.lang] : row.info.php ?? '—'}</td>
               <td>{row.info.https ? 'on' : 'off'}</td>
               <td>
                 <div class="row" style="justify-content:flex-end">
                   {#if row.info.laravel}<button class="tiny primary" onclick={() => go('laravel', row.info.name)}>Laravel</button>{/if}
                   <button class="tiny" onclick={() => open('folder', row.info.name)}>Folder</button>
                   <button class="tiny" onclick={() => open('terminal', row.info.name)}>Terminal</button>
-                  <button class="tiny" onclick={() => (edit = { name: row.info.name, external: !row.info.in_www, config: { ...row.config } })}>Options</button>
+                  <button class="tiny" onclick={() => (edit = { name: row.info.name, external: !row.info.in_www, native: row.info.lang !== 'php', config: { ...row.config } })}>Options</button>
                   {#if !row.info.in_www}<button class="tiny danger" onclick={() => remove(row)}>Remove</button>{/if}
                 </div>
               </td>
@@ -137,6 +144,7 @@
   <Modal title="{edit.name}.test" wide onclose={() => (edit = null)}>
     <form class="col" onsubmit={save}>
       <div class="row">
+        {#if !edit.native}
         <label class="col grow">PHP version
           <select bind:value={edit.config.php}>
             <option value="">Default</option>
@@ -146,6 +154,9 @@
         <label class="col grow">Web root inside the folder
           <input bind:value={edit.config.root} placeholder="automatic (public/ if present)" />
         </label>
+        {:else}
+          <span class="grow muted small">Nginx passes requests to the port in this project's .env (SERVER_PORT).</span>
+        {/if}
         <div class="col">HTTPS<Toggle checked={edit.config.https} label="HTTPS" onchange={(v) => (edit!.config.https = v)} /></div>
       </div>
       <label class="col">Extra Nginx lines for this site
@@ -171,9 +182,56 @@
         <input bind:value={project.name} placeholder="my-app" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" title="Lower-case letters, digits and dashes" required />
       </label>
       <label class="col">Type
-        <select bind:value={project.kind}>{#each kinds as k}<option value={k}>{k}</option>{/each}</select>
+        <select bind:value={project.kind}>{#each types as k}<option value={k}>{k}</option>{/each}</select>
       </label>
-      {#if project.kind === 'laravel' || project.kind === 'symfony'}
+      {#if project.kind === 'laravel'}
+        <fieldset class="row">
+          <legend>Language</legend>
+          {#each [['php', 'PHP'], ['rust', 'Rust (beta)'], ['go', 'Go (beta)']] as [id, label]}
+            <label class="row"><input type="radio" name="lang" value={id} bind:group={project.lang} required /> {label}</label>
+          {/each}
+        </fieldset>
+      {/if}
+      {#if project.kind === 'laravel' && project.lang === 'rust'}
+        <p class="muted small">Needs Rust from rustup.rs with the Microsoft C++ build tools. The first build takes several minutes.</p>
+      {:else if project.kind === 'laravel' && project.lang === 'go'}
+        <p class="muted small">Liberty downloads Go and the Laravel CLI if needed. This can take several minutes.</p>
+      {:else if project.kind === 'laravel' && project.lang === 'php'}
+        {@const starter = project.starter}
+        <label class="row">
+          <input type="checkbox" bind:checked={starter.starterKit} onchange={() => (starter.frontend = starter.starterKit ? 'react' : 'blade')} />
+          Use a starter kit
+        </label>
+        <label class="col">Frontend stack
+          <select bind:value={starter.frontend}>
+            {#each frontends.filter(([id]) => !starter.starterKit || id !== 'blade') as [id, label]}<option value={id}>{label}</option>{/each}
+          </select>
+        </label>
+        {#if starter.starterKit}
+          <label class="col">Authentication
+            <select bind:value={starter.workos}>
+              <option value={false}>Laravel's built-in authentication</option>
+              <option value={true}>WorkOS (needs a WorkOS account)</option>
+            </select>
+          </label>
+          {#if !starter.workos}
+            {#if starter.frontend === 'livewire'}
+              <label class="row"><input type="checkbox" checked={!starter.classComponents} onchange={(e) => (starter.classComponents = !e.currentTarget.checked)} /> Single-file Livewire components</label>
+            {/if}
+            {#if starter.frontend !== 'livewire' || !starter.classComponents}
+              <label class="row"><input type="checkbox" bind:checked={starter.teams} /> Teams support</label>
+            {/if}
+          {/if}
+        {/if}
+        <label class="col">Testing framework
+          <select bind:value={starter.phpunit}>
+            <option value={false}>Pest</option>
+            <option value={true}>PHPUnit</option>
+          </select>
+        </label>
+        <label class="row"><input type="checkbox" checked={!starter.noBoost} onchange={(e) => (starter.noBoost = !e.currentTarget.checked)} /> Laravel Boost, for AI assisted coding</label>
+        <p class="muted small">Starts on SQLite; switch databases on the Laravel screen. Needs an internet connection and takes several minutes.</p>
+      {:else if project.kind === 'laravel' || project.kind === 'symfony'}
         <p class="muted small">Needs Composer (Packages screen) and an internet connection. This can take a few minutes.</p>
       {/if}
       <div class="row" style="justify-content:flex-end">

@@ -5,11 +5,13 @@
   import Modal from '../lib/Modal.svelte';
   import Artisan from './laravel/Artisan.svelte';
   import Database from './laravel/Database.svelte';
+  import Deps from './laravel/Packages.svelte';
+  import Tasks from './laravel/Tasks.svelte';
   import Logs from './laravel/Logs.svelte';
   import Mail from './laravel/Mail.svelte';
   import Queue from './laravel/Queue.svelte';
 
-  type Project = { name: string; dir: string; version: string; requires_php: string; php: string; database: string; app_url: string; packages: string[]; production: boolean };
+  type Project = { lang: 'php' | 'rust' | 'go'; name: string; dir: string; version: string; requires_php: string; php: string; database: string; app_url: string; packages: string[]; production: boolean };
   type Check = { id: string; ok: boolean; title: string; detail: string; fix: string | null };
   type Change = { key: string; from: string | null; to: string | null; secret: boolean; selected: boolean };
 
@@ -18,7 +20,7 @@
   type Process = { kind: string; label: string; command: string; state: string; message: string; url: string | null };
 
   // Repairs "Set up project" may run by itself, in this order.
-  const AUTO = ['php', 'composer', 'extensions', 'env', 'install', 'key', 'redis', 'meilisearch', 'rustfs', 'start_db', 'database', 'bucket', 'link', 'config_clear', 'node', 'npm', 'assets'];
+  const AUTO = ['toolchain', 'php', 'composer', 'extensions', 'env', 'install', 'key', 'redis', 'meilisearch', 'rustfs', 'start_db', 'database', 'bucket', 'link', 'config_clear', 'node', 'npm', 'assets'];
   const DATABASES = [['sqlite', 'SQLite'], ['mysql', 'MySQL'], ['mariadb', 'MariaDB'], ['pgsql', 'PostgreSQL']];
 
   const projects = $derived(app.overview!.sites.filter((s) => s.laravel).map((s) => s.name));
@@ -29,16 +31,19 @@
   let target = $state<string | null>(null);
   let step = $state('');
   let tab = $state('overview');
-  const TABS = [['overview', 'Overview'], ['logs', 'Logs'], ['mail', 'Mail'], ['database', 'Database'], ['artisan', 'Artisan'], ['queue', 'Queue']];
+  const TABS = [['overview', 'Overview'], ['logs', 'Logs'], ['mail', 'Mail'], ['database', 'Database'], ['artisan', 'Commands'], ['packages', 'Packages'], ['queue', 'Queue']];
   let processes = $state<Process[]>([]);
   let services = $state<Service[]>([]);
   let agents = $state<Agents | null>(null);
   let output = $state<{ kind: string; label: string; text: string } | null>(null);
 
   const busy = $derived(!!app.busy.laravel);
-  const fixable = $derived(checks.some((c) => c.fix && [...AUTO, 'web'].includes(c.id)));
+  const native = $derived(project !== null && project.lang !== 'php');
+  const fixable = $derived(checks.some((c) => c.fix && [...AUTO, 'server', 'web'].includes(c.id)));
   const chosen = $derived(changes.filter((c) => c.selected).map((c) => c.key));
   const problems = $derived(checks.filter((c) => !c.ok).length);
+  // What needs attention comes first; the sort keeps the order within each half.
+  const sorted = $derived([...checks].sort((a, b) => Number(a.ok) - Number(b.ok)));
 
   $effect(() => {
     if (!projects.includes(name)) name = projects[0] ?? '';
@@ -160,13 +165,13 @@
   }
 
   const confirmCode = (title: string) =>
-    ask({ title, body: "This runs the project's own Composer, Artisan and npm scripts. Only continue with code you trust.", confirm: 'Continue' });
+    ask({ title, body: "This runs the project's own code and build scripts. Only continue with code you trust.", confirm: 'Continue' });
 
   async function fix(check: Check) {
     const of = name;
     if (check.id === 'sync') return document.getElementById('env')?.scrollIntoView({ behavior: 'smooth' });
     if (check.id === 'trust') return trust();
-    if (check.id === 'install' && (await confirmCode('Install PHP packages?')) === null) return;
+    if (check.id === 'install' && (await confirmCode('Install the packages?')) === null) return;
     step = check.title;
     await act('laravel', () => (check.id === 'hosts' ? api('sync_hosts') : repair(of, check.id)), 'Done');
     step = '';
@@ -200,6 +205,11 @@
       if (now.some((c) => c.id === 'web' && c.fix)) {
         step = 'Web server';
         await repair(of, 'web');
+      }
+      // Rust and Go serve themselves; the first start compiles them.
+      if (now.some((c) => c.id === 'server' && c.fix)) {
+        step = 'Application server';
+        await repair(of, 'server');
       }
     }, `${of} is set up`);
     step = '';
@@ -260,13 +270,16 @@
 <div class="col">
   <header class="row between">
     <div><h1>Laravel</h1><p class="muted small">Everything for your projects in one place.</p></div>
-    {#if projects.length}
-      <div class="segmented" role="tablist" aria-label="Project">
-        {#each projects as p}
-          <button role="tab" aria-selected={name === p} class:on={name === p} disabled={busy} onclick={() => (name = p)}>{p}</button>
-        {/each}
-      </div>
-    {/if}
+    <div class="row">
+      {#if projects.length}
+        <div class="segmented" role="tablist" aria-label="Project">
+          {#each projects as p}
+            <button role="tab" aria-selected={name === p} class:on={name === p} disabled={busy} onclick={() => (name = p)}>{p}</button>
+          {/each}
+        </div>
+      {/if}
+      <button class="primary" onclick={() => go('sites', 'new-laravel')}>+ New project</button>
+    </div>
   </header>
 
   {#if !projects.length}
@@ -279,8 +292,8 @@
   {:else}
     <section class="glass card row between">
       <span class="grow">
-        <b>Laravel {project.version}</b>
-        <span class="muted">· PHP {project.php} · {project.database}{project.packages.length ? ` · ${project.packages.join(', ')}` : ''}</span>
+        <b>Laravel {native ? (project.lang === 'rust' ? 'Rust' : 'Go') : ''} {project.version}</b>
+        <span class="muted">{native ? '' : `· PHP ${project.php} `}· {project.database}{project.packages.length ? ` · ${project.packages.join(', ')}` : ''}</span>
         <br /><span class="mono muted small">{project.dir}</span>
       </span>
       <button onclick={() => act('open', () => api('open', { what: 'site', name }))}>Open site</button>
@@ -298,9 +311,11 @@
     {#if tab !== 'overview'}
       {#key name}
         {#if tab === 'logs'}<Logs {name} />
+        {:else if tab === 'mail' && native}<section class="glass card"><p class="muted">Laravel {project.lang === 'rust' ? 'Rust' : 'Go'} cannot send mail over SMTP yet, so there is nothing to catch. With MAIL_MAILER=log, mail shows under Logs.</p></section>
         {:else if tab === 'mail'}<Mail {name} onreview={review} />
-        {:else if tab === 'database'}<Database {name} production={project.production} />
-        {:else if tab === 'artisan'}<Artisan {name} />
+        {:else if tab === 'database'}<Database {name} {native} production={project.production} />
+        {:else if tab === 'artisan'}<Tasks {name} /><Artisan {name} {native} />
+        {:else if tab === 'packages'}<Deps {name} production={project.production} />
         {:else}<Queue {name} />{/if}
       {/key}
     {:else}
@@ -314,7 +329,7 @@
         </div>
       </div>
       <ul>
-        {#each checks as c (c.id)}
+        {#each sorted as c (c.id)}
           <li>
             <span class={c.ok ? 'ok' : 'warn'} aria-label={c.ok ? 'OK' : 'Needs attention'}>{c.ok ? '✓' : '!'}</span>
             <span class="grow"><b>{c.title}</b><br /><span class="muted small">{c.detail}</span></span>
@@ -385,7 +400,7 @@
           <h2>Coding agents <span class="muted small">{agents.connected ? 'connected' : 'not connected'}{agents.boost ? ' · Boost installed' : ''}</span></h2>
           <div class="row">
             <button onclick={copySetup}>Copy settings</button>
-            {#if !agents.boost}
+            {#if !agents.boost && !native}
               <button disabled={busy} onclick={() => connect(false)}>Connect without Boost</button>
               <button class="primary" disabled={busy} onclick={() => connect(true)}>Add Boost and connect</button>
             {:else}
