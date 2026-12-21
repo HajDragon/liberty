@@ -79,6 +79,7 @@ impl Stack {
             write_atomic(&index, include_str!("welcome.php"))?;
         }
         stack.adopt();
+        stack.write_bridge()?;
         // Dev servers die with the app, but after a crash their marker file remains.
         for site in stack.sites().into_iter().filter(|s| s.laravel) {
             if crate::processes::stale_hot(&site.dir) {
@@ -929,6 +930,8 @@ impl Stack {
             .flatten()
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
+            // Dumped values can hold secrets: the Dumps tab only, not the Logs screen or coding agents.
+            .filter(|name| name != crate::dumps::LOG)
             .collect();
         files.sort();
         files

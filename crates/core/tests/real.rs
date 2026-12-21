@@ -443,6 +443,55 @@ fn nginx_writes_the_timing_log() {
     assert!(seen.routes.iter().any(|r| r.path == "/orders/:id"), "{log}");
 }
 
+#[test]
+#[ignore]
+fn dumps_are_recorded_from_pages_and_scripts() {
+    let stack = open();
+    install(&stack, "nginx", "1.30.8");
+    install(&stack, "php", "8.5.13");
+    let site = stack.root.www().join("dumped/public");
+    fs::create_dir_all(&site).unwrap();
+    // Plain PHP has no dump() of its own, so the page asks first.
+    fs::write(site.join("index.php"), "<?php if (function_exists('dump')) { dump(['id' => 42]); } echo 'done';")
+        .unwrap();
+    let script = stack.root.www().join("dumped/job.php");
+    fs::write(&script, "<?php $o = new stdClass; $o->self = $o; dump(a: $o); dd('last'); echo 'not reached';").unwrap();
+    stack.save_site("dumped", Site { https: false, php: "8.5".into(), ..Site::default() }).unwrap();
+    stack.set_dumps(true).unwrap();
+    stack.dumps_clear().unwrap();
+    stack.start("php:8.5").unwrap();
+    stack.start("nginx").unwrap();
+    let get = || curl(&["--resolve", "dumped.test:18080:127.0.0.1", "http://dumped.test:18080/?token=secret"]);
+    let run = || {
+        let env = stack.php_env("8.5").unwrap();
+        util::command(&env.exe).envs(env.vars.clone()).arg(&script).output().unwrap()
+    };
+    let page = get();
+    let ran = run();
+    let seen = stack.dumps("dumped");
+    // Turning it off reaches the running server.
+    stack.set_dumps(false).unwrap();
+    stack.dumps_clear().unwrap();
+    let plain = curl(&["--resolve", "dumped.test:18080:127.0.0.1", "http://dumped.test:18080/"]);
+    let after = stack.dumps("dumped");
+    let stop = stack.stop_all();
+    assert!(stop.is_empty(), "{stop:?}");
+
+    let (seen, after) = (seen.unwrap(), after.unwrap());
+    // The page still shows its own dump.
+    assert!(page.contains("42") && page.ends_with("done"), "{page}");
+    assert_eq!(ran.status.code(), Some(1), "{ran:?}");
+    assert!(!String::from_utf8_lossy(&ran.stdout).contains("not reached"));
+    let got: Vec<_> = seen.entries.iter().map(|d| (d.kind.as_str(), d.source.as_str(), d.file.as_str())).collect();
+    assert_eq!(
+        got,
+        [("dd", "job.php", "job.php"), ("dump", "job.php", "job.php"), ("dump", "GET /", "public/index.php")]
+    );
+    assert!(seen.entries[2].text.contains("42"), "{}", seen.entries[2].text);
+    assert!(seen.entries[1].text.starts_with("a: "), "{}", seen.entries[1].text);
+    assert!(plain == "done" && !after.enabled && after.entries.is_empty(), "{plain}");
+}
+
 fn wait_for(what: &str, seconds: u64, mut done: impl FnMut() -> bool) {
     for _ in 0..seconds * 4 {
         if done() {

@@ -96,6 +96,8 @@ pub struct Settings {
     pub php_in_path: bool,
     /// Record how long each request takes, for the Timing tab.
     pub timing: bool,
+    /// Record dump() and dd() calls, for the Dumps tab.
+    pub dumps: bool,
     pub https_port: u16,
     pub php_default: String,
     pub nginx: Server,
@@ -122,6 +124,7 @@ impl Default for Settings {
             autostart: false,
             php_in_path: false,
             timing: true,
+            dumps: false,
             https_port: 443,
             php_default: String::new(),
             nginx: server(true, 80),

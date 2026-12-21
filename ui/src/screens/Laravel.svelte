@@ -12,6 +12,7 @@
   import Mail from './laravel/Mail.svelte';
   import Queue from './laravel/Queue.svelte';
   import Timing from './laravel/Timing.svelte';
+  import Dumps from './laravel/Dumps.svelte';
 
   type Project = { lang: 'php' | 'rust' | 'go'; name: string; dir: string; version: string; requires_php: string; php: string; database: string; app_url: string; packages: string[]; production: boolean };
   type Check = { id: string; ok: boolean; title: string; detail: string; fix: string | null };
@@ -33,7 +34,7 @@
   let target = $state<string | null>(null);
   let step = $state('');
   let tab = $state('overview');
-  const TABS = [['overview', 'Overview'], ['timing', 'Timing'], ['logs', 'Logs'], ['mail', 'Mail'], ['database', 'Database'], ['artisan', 'Commands'], ['packages', 'Packages'], ['queue', 'Queue']];
+  const TABS = [['overview', 'Overview'], ['timing', 'Timing'], ['dumps', 'Dumps'], ['logs', 'Logs'], ['mail', 'Mail'], ['database', 'Database'], ['artisan', 'Commands'], ['packages', 'Packages'], ['queue', 'Queue']];
   let processes = $state<Process[]>([]);
   let services = $state<Service[]>([]);
   let agents = $state<Agents | null>(null);
@@ -313,6 +314,8 @@
     {#if tab !== 'overview'}
       {#key name}
         {#if tab === 'timing'}<Timing {name} />
+        {:else if tab === 'dumps' && native}<section class="glass card"><p class="muted">Dumps are for PHP. Laravel {project.lang === 'rust' ? 'Rust' : 'Go'} prints to the output under Logs.</p></section>
+        {:else if tab === 'dumps'}<Dumps {name} />
         {:else if tab === 'logs'}<Logs {name} />
         {:else if tab === 'mail' && native}<section class="glass card"><p class="muted">Laravel {project.lang === 'rust' ? 'Rust' : 'Go'} cannot send mail over SMTP yet, so there is nothing to catch. With MAIL_MAILER=log, mail shows under Logs.</p></section>
         {:else if tab === 'mail'}<Mail {name} onreview={review} />

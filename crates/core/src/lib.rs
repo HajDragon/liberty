@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod certs;
 pub mod config;
 pub mod control;
+pub mod dumps;
 pub mod envfile;
 pub mod extras;
 pub mod hosts;

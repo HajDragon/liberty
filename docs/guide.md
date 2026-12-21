@@ -39,6 +39,14 @@ The **Timing** tab of a Laravel project shows how long requests took: the spread
 
 Nginx does not know your routes, so numbers and IDs in a path are grouped as `:id`. Files such as CSS and images, and WebSockets, are not counted. **Record timing** switches it for all sites; it is separate from Nginx's access log. The tab reads the latest 4 MB of the log.
 
+## Dumps
+
+The **Dumps** tab of a Laravel (PHP) project lists every `dump()` and `dd()` it runs: in pages, background requests, queue jobs and Artisan commands. The page or terminal shows them as before. **Record dumps** is off until you turn it on, and applies to all sites.
+
+While on, PHP, in Liberty's terminals and on your PATH too, loads a small file of Liberty's before each script (`auto_prepend_file`), which defines `dump()` and `dd()` first. Turning it on or off restarts PHP; restart the queue and scheduler too. A project that declares its own `dump()` or `dd()` without checking `function_exists` stops with an error while this is on. Code that calls Symfony's dumper directly, without those two functions, is not listed.
+
+Dumped values are kept in `logs\dumps.jsonl`, and can contain anything your code passed, passwords included. **Clear all** empties it. The file is not shown on the Logs screen or to connected coding agents.
+
 ## Updates
 
 Liberty looks for a newer GitHub release when it opens. **Update** in the banner or under

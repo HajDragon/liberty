@@ -140,6 +140,9 @@ impl App {
                 json!(stack.update(|s| s.autostart = on)?)
             }
             "timing" => json!(stack.timing(&name()?, arg(a, "minutes")?)?),
+            "dumps" => json!(stack.dumps(&name()?)?),
+            "set_dumps" => json!(stack.set_dumps(arg(a, "enabled")?)?),
+            "dumps_clear" => json!(stack.dumps_clear()?),
             "set_timing" => {
                 let on: bool = arg(a, "enabled")?;
                 json!(stack.apply("nginx", |s| s.timing = on)?)

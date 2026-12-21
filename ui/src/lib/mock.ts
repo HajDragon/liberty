@@ -58,7 +58,14 @@ export async function mock(method: string, args: Record<string, any>): Promise<a
   switch (method) {
     case 'overview':
       return { version: '0.2.0', root: 'C:\\liberty', appearance, background, vc_runtime: true, autostart: true, php_in_path: false, http_port: 80, https_port: 443, services, sites, hosts_pending: true, hosts_missing: ['shop', 'api'] };
-    case 'set_timing': return null;
+    case 'set_timing': case 'set_dumps': case 'dumps_clear': return null;
+    case 'dumps': {
+      const at = Date.now() / 1000;
+      return { enabled: true, entries: [
+        { at: at - 4, kind: 'dump', file: 'app/Http/Controllers/OrderController.php', line: 42, source: 'GET /orders/42', text: 'App\\Models\\Order {#1\n  +id: 42\n  +total: "19.95"\n}' },
+        { at: at - 60, kind: 'dd', file: 'app/Jobs/SyncInventory.php', line: 18, source: 'artisan queue:listen', text: 'array:2 [\n  "sku" => "A-1"\n  "left" => 3\n]' },
+      ] };
+    }
     case 'timing': {
       const to = Date.now() / 1000;
       const route = (method: string, path: string, p95: number) => ({ method, path, count: 12, p50: Math.round(p95 / 2), p95 });
