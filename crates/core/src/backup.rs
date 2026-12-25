@@ -119,10 +119,47 @@ impl Stack {
     pub fn backup(&self, engine: &str, database: &str) -> Result<PathBuf> {
         check_database(database)?;
         let safe: String = database.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
-        let file = self.root.backups().join(format!("{engine}-{safe}-{}.sql", stamp()));
-        self.dump(engine, database, &file)?;
-        Ok(file)
+        if !matches!(engine, "mysql" | "mariadb" | "postgres") {
+            bail!("unknown database engine");
+        }
+        let stem = format!("{engine}-{safe}-{}", stamp());
+        save_backup(&self.root.backups(), &stem, |file| self.dump(engine, database, file))
     }
+}
+
+/// Reserve a unique staging file, and expose the SQL backup only after the dump succeeds.
+fn save_backup(folder: &Path, stem: &str, dump: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf> {
+    use std::io::ErrorKind;
+
+    fs::create_dir_all(folder)?;
+    for n in 1.. {
+        let name = if n == 1 { stem.to_string() } else { format!("{stem}-{n}") };
+        let file = folder.join(format!("{name}.sql"));
+        let partial = folder.join(format!("{name}.sql.partial"));
+        // The reservation also prevents concurrent backups from using the same name.
+        match fs::OpenOptions::new().write(true).create_new(true).open(&partial) {
+            Ok(reservation) => drop(reservation),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+        match file.try_exists() {
+            Ok(true) => {
+                fs::remove_file(&partial)?;
+                continue;
+            }
+            Ok(false) => {}
+            Err(e) => {
+                let _ = fs::remove_file(&partial);
+                return Err(e.into());
+            }
+        }
+        if let Err(e) = dump(&partial).and_then(|_| Ok(fs::rename(&partial, &file)?)) {
+            let _ = fs::remove_file(&partial);
+            return Err(e);
+        }
+        return Ok(file);
+    }
+    unreachable!()
 }
 
 /// MariaDB's uca1400 collations do not exist in MySQL. Row data is left alone.
@@ -151,6 +188,35 @@ fn check_database(database: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn backups_are_unique_and_failed_dumps_are_not_published() {
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let folder = std::env::temp_dir().join(format!("liberty-sql-backup-{}-{nonce}", std::process::id()));
+        let stem = "mysql-shop-123";
+        let first = save_backup(&folder, stem, |file| Ok(fs::write(file, "first")?)).unwrap();
+        let second = save_backup(&folder, stem, |file| Ok(fs::write(file, "second")?)).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(fs::read_to_string(&first).unwrap(), "first");
+        assert_eq!(fs::read_to_string(&second).unwrap(), "second");
+
+        let pending = folder.join(format!("{stem}-3.sql.partial"));
+        fs::write(&pending, "in progress").unwrap();
+        let third = save_backup(&folder, stem, |file| Ok(fs::write(file, "third")?)).unwrap();
+        assert_eq!(third, folder.join(format!("{stem}-4.sql")));
+        assert_eq!(fs::read_to_string(&pending).unwrap(), "in progress");
+
+        let result = save_backup(&folder, stem, |file| {
+            fs::write(file, "incomplete")?;
+            bail!("simulated dump failure");
+        });
+        assert!(result.is_err());
+        assert!(!folder.join(format!("{stem}-5.sql")).exists());
+        assert!(!folder.join(format!("{stem}-5.sql.partial")).exists());
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
     #[test]
     fn collations_change_in_definitions_but_not_in_data() {
         let dump = ") COLLATE=utf8mb4_uca1400_ai_ci;\nINSERT INTO `t` VALUES\n('uca1400_ai_ci');\n";
